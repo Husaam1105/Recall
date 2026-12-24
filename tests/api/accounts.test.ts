@@ -26,10 +26,15 @@ describe('sign-up and sign-in', () => {
     expect(JSON.stringify((await ctx.env.DB.prepare('SELECT * FROM user').all()).results)).not.toContain(PASSWORD);
     ctx.allow = false; expect(await status('POST', '/login', { username: 'asha', password: PASSWORD })).toBe(429);
   });
+  it('a blocked address does not count against the username', async () => {
+    await signUp('asha'); ctx.keys.length = 0; const body = { username: 'asha', password: PASSWORD };
+    ctx.allow = false; expect(await status('POST', '/login', body)).toBe(429); expect(ctx.keys).not.toContain('name asha');
+    ctx.allow = true; expect(await status('POST', '/login', body)).toBe(200); expect(ctx.keys).toContain('name asha');
+  });
   it('strangers cannot use up someone\'s sign-in allowance', async () => {
     await signUp('asha'); ctx.keys.length = 0;
-    await status('POST', '/login', { username: 'asha', password: 'nope' }); expect(ctx.keys).toEqual(['local']);
-    await status('POST', '/account/password', { current: 'nope', next: 'another long one' }); expect(ctx.keys[1]).toBe('password:owner');
+    await status('POST', '/login', { username: 'asha', password: 'nope' }); expect(ctx.keys).toEqual(['local', 'name asha']);
+    await status('POST', '/account/password', { current: 'nope', next: 'another long one' }); expect(ctx.keys.at(-1)).toBe('password:owner');
   });
   it('keeps only the five newest devices', async () => {
     for (let i = 0; i < 7; i++) await call('POST', '/push/subscribe', { endpoint: `https://fcm.googleapis.com/fcm/send/d${i}`, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } });
@@ -122,5 +127,14 @@ describe('personal set-up', () => {
     expect(send.mock.calls.at(-1)![1]).toBe(people[0]);
     expect(new Set(send.mock.calls.map((x) => x[1])).size).toBe(PER_RUN + 2);
     expect(DAY).toBe(86_400_000);
+  });
+  it('people with many devices do not hold up everyone else', async () => {
+    const send = vi.fn(async (_env: unknown, _user: string) => 1);
+    for (const [i, devices] of [5, 5, 5, 1].entries()) await as(await signUp(`user_${i}`), async () => {
+      await onboard(); for (let d = 0; d < devices; d++) await call('POST', '/push/subscribe', { endpoint: `https://fcm.googleapis.com/fcm/send/${i}-${d}`, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } });
+    });
+    const t = Date.parse('2026-12-02T11:00+05:30'), single = (await ctx.env.DB.prepare("SELECT id FROM user WHERE username = 'user_3'").first())!.id;
+    expect(await runReminders(ctx.env, t, send)).toBe(3); expect(send.mock.calls.map((x) => x[1])).toContain(single); // whatever the order
+    expect(await runReminders(ctx.env, t + 900_000, send)).toBe(1);
   });
 });

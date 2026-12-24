@@ -40,7 +40,7 @@ interface Waiting {
   userId: string; devices: number; timezone: string; reminderMinutes: number; lastEndedAt: number | null;
   id: string | null; status: Session['status']; lastActivityAt: number | null; remindedAt: number | null; nudgedAt: number | null; snoozedUntil: number | null;
 }
-/** Keeps one run inside the free plan's limits. Anyone left over is picked up 15 minutes later, within the two-hour window. */
+/** Keeps one run inside the free plan's limits. Anyone left over is picked up 15 minutes later, within the two-hour window. The order is random, so nobody is always last. */
 export const PER_RUN = 6;
 const DEVICES_PER_RUN = 12;
 
@@ -54,12 +54,13 @@ export async function runReminders(env: Env, now: number, send: typeof sendPush 
     FROM settings u LEFT JOIN practice_session s ON s.user_id = u.user_id AND s.status = 'active'
     WHERE u.onboarded = 1 AND u.reminders_paused = 0 AND (s.nudged_at IS NULL OR s.reminded_at IS NULL)
       AND EXISTS (SELECT 1 FROM push_subscription WHERE user_id = u.user_id)
-    ORDER BY u.user_id`).all<Waiting>();
+    ORDER BY RANDOM()`).all<Waiting>();
 
   const offsets = new Map<string, number>();
   let sent = 0, devices = 0;
   for (const w of results) try {
-    if (sent >= PER_RUN || (sent > 0 && devices + w.devices > DEVICES_PER_RUN)) break;
+    if (sent >= PER_RUN) break;
+    if (sent > 0 && devices + w.devices > DEVICES_PER_RUN) continue; // Someone with fewer devices may still fit.
     const offset = offsets.get(w.timezone) ?? offsetAt(w.timezone, now);
     offsets.set(w.timezone, offset);
     if (!w.id) {

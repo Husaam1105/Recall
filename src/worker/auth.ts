@@ -35,9 +35,9 @@ export async function checkPassword(env: Env, password: string, stored: string |
 }
 /** Before sign-in the limit is per address, so nobody can lock someone else out by typing their username. The looser limit per username slows guessing from many addresses. */
 export async function allowed(c: Context<App>, name?: string) {
-  const checks = [c.env.AUTH_LIMIT.limit({ key: c.req.header('cf-connecting-ip') ?? 'local' })];
-  if (name) checks.push(c.env.NAME_LIMIT.limit({ key: name }));
-  return (await Promise.all(checks)).every((r) => r.success);
+  // In this order: a blocked address must not go on using up the username's allowance.
+  if (!(await c.env.AUTH_LIMIT.limit({ key: c.req.header('cf-connecting-ip') ?? 'local' })).success) return false;
+  return !name || (await c.env.NAME_LIMIT.limit({ key: name })).success;
 }
 /** Once signed in, each person has their own allowance that nobody else can use up. */
 export const allowedMe = async (c: Context<App>, action: string) => (await c.env.AUTH_LIMIT.limit({ key: `${action}:${c.get('user').id}` })).success;

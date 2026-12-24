@@ -37,7 +37,7 @@ export const subscribe = () => call('POST', '/push/subscribe', { endpoint: 'http
 beforeAll(async () => {
   proxy = await getPlatformProxy<Env>({ persist: false });
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
-  ctx.env = { DB: proxy.env.DB, AUTH_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(key); return { success: ctx.allow }; } }, NAME_LIMIT: { limit: async () => ({ success: true }) }, SESSION_SECRET: 'secret', ASSETS: null as never, ACCESS_KEY_HASH: hash('key'), ASSISTANT_TOKEN_HASH: hash('robot'), VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)) };
+  ctx.env = { DB: proxy.env.DB, AUTH_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(key); return { success: ctx.allow }; } }, NAME_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(`name ${key}`); return { success: true }; } }, SESSION_SECRET: 'secret', ASSETS: null as never, ACCESS_KEY_HASH: hash('key'), ASSISTANT_TOKEN_HASH: hash('robot'), VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)) };
   await ctx.env.DB.batch(schema.map((s) => ctx.env.DB.prepare(s)));
 });
 afterAll(() => proxy.dispose());
