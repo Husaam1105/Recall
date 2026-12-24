@@ -30,7 +30,7 @@ export function Onboarding() {
   return (
     <main className="page setup">
       <h1>Hi {state.account.username}, where are you with DSA?</h1>
-      <p className="lead">Recall gives you up to three problems at a time and brings each one back before you forget it. You can change this answer later.</p>
+      <p className="lead">Recall gives you a few problems at a time and brings each one back before you forget it. You can change this answer later.</p>
       <div className="paths" role="radiogroup" aria-label="Where are you with DSA?">
         {PATHS.map(([v, name, text], n) => (
           <label key={v} className={`path field f${n + 1}`}><input type="radio" name="path" checked={path === v} onChange={() => setPath(v)} /><span><strong>{name}</strong><span className="muted">{text}</span></span></label>

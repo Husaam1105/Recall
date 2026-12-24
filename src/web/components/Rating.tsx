@@ -4,7 +4,7 @@ import { Icon } from './Icon.tsx';
 
 export const RATINGS: { value: Rating; name: string; meaning: string }[] = [
   { value: 'green', name: 'Solved it', meaning: 'On my own, and I can explain the approach and complexity' },
-  { value: 'yellow', name: 'Needed help', meaning: 'Used a hint, took too long or made real mistakes' },
+  { value: 'yellow', name: 'Needed help', meaning: 'Used a hint, or made real mistakes' },
   { value: 'red', name: 'Not yet', meaning: 'Could not solve it without the solution' },
 ];
 export const ratingName = (r: Rating) => RATINGS.find((x) => x.value === r)!.name;

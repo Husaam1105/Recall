@@ -5,7 +5,7 @@ import * as schema from '../shared/schemas.ts';
 import { DAY, offsetAt } from '../core/clock.ts';
 import { snoozeUntil } from '../core/reminders.ts';
 import { allowed, allowedMe, checkPassword, hashPassword, requireOwner, requireUser, sameOrigin, sameText, sha256, signOut, startSession } from './auth.ts';
-import { endSession, ensureSession, getActive, getSettings, loadState, restartSession, setMode, setResult } from './db.ts';
+import { changeSet, endSession, ensureSession, getActive, getSettings, loadState, setResult, type Change } from './db.ts';
 import { OWNER, type App, type Env, type User } from './env.ts';
 import { MAX_DEVICES, publicKey, runReminders, sendPush } from './push.ts';
 
@@ -44,7 +44,7 @@ app.get('/assistant/status', async (c) => {
   const since = (days: number) => `(SELECT COUNT(*) FROM practice_session WHERE user_id = '${OWNER}' AND status = 'completed' AND ended_at >= ${Date.now() - days * DAY})`;
   const row = (await c.env.DB.prepare(`SELECT ${since(7)} last7Days, ${since(30)} last30Days, (SELECT COUNT(*) FROM practice_session WHERE user_id = '${OWNER}' AND status = 'completed') completed,
     (SELECT MAX(a.created_at) FROM attempt a JOIN session_item i ON i.id = a.item_id JOIN practice_session s ON s.id = i.session_id WHERE s.user_id = '${OWNER}') lastPractisedAt`).first<Record<string, number | null>>())!;
-  const active = await c.env.DB.prepare(`SELECT s.id, s.mode, COUNT(*) questions, SUM(i.outcome <> 'pending') answered FROM practice_session s JOIN session_item i ON i.session_id = s.id WHERE s.user_id = '${OWNER}' AND s.status = 'active' GROUP BY s.id`).first();
+  const active = await c.env.DB.prepare(`SELECT s.id, s.mode, COUNT(*) questions, SUM(i.outcome <> 'pending') answered FROM practice_session s JOIN session_item i ON i.session_id = s.id WHERE s.user_id = '${OWNER}' AND s.status = 'active' AND i.outcome <> 'returned' GROUP BY s.id`).first();
   return c.json({ activeSession: active ?? null, sessions: { completed: row.completed, last7Days: row.last7Days, last30Days: row.last30Days }, lastPractisedAt: row.lastPractisedAt && new Date(row.lastPractisedAt).toISOString() });
 });
 
@@ -130,23 +130,34 @@ app.patch('/problems/:id', async (c) => {
   return state(c);
 });
 
-const COLUMNS = { currentTopic: 'current_topic', list: 'list', timezone: 'timezone', site: 'site', theme: 'theme', reminderMinutes: 'reminder_minutes', remindersPaused: 'reminders_paused' } as const;
+const COLUMNS = { currentTopic: 'current_topic', list: 'list', timezone: 'timezone', site: 'site', theme: 'theme', reminderMinutes: 'reminder_minutes', remindersPaused: 'reminders_paused', sessionSize: 'session_size', difficulties: 'difficulties' } as const;
 app.patch('/settings', async (c) => {
-  const entries = Object.entries(await read(c, schema.settingsPatch)) as [keyof typeof COLUMNS, string | number | boolean][];
-  if (entries.length) await c.env.DB.prepare(`UPDATE settings SET ${entries.map(([k]) => `${COLUMNS[k]} = ?`).join(', ')} WHERE user_id = ?`).bind(...entries.map(([, v]) => (typeof v === 'boolean' ? Number(v) : v)), me(c)).run();
+  const entries = Object.entries(await read(c, schema.settingsPatch)) as [keyof typeof COLUMNS, string | number | boolean | string[]][];
+  if (entries.length) await c.env.DB.prepare(`UPDATE settings SET ${entries.map(([k]) => `${COLUMNS[k]} = ?`).join(', ')} WHERE user_id = ?`).bind(...entries.map(([, v]) => (typeof v === 'boolean' ? Number(v) : Array.isArray(v) ? JSON.stringify(v) : v)), me(c)).run();
   return state(c);
 });
 
+const NOTHING = 'Nothing fits right now. Try another difficulty, topic or problem list.';
 app.post('/session/ensure', async (c) => {
   if (!(await getSettings(c.env.DB, me(c))).onboarded) return c.json({ error: 'Finish setting up first' }, 409);
   const r = await ensureSession(c.env.DB, me(c), { byUser: true, now: Date.now() });
-  return r === 'empty' ? c.json({ error: 'There is nothing left to pick from. Choose a new topic in Settings, or mark more problems as attempted in the library.' }, 409) : state(c);
+  return r === 'empty' ? c.json({ error: NOTHING }, 409) : state(c);
 });
 app.post('/session/finish', async (c) => { await endSession(c.env.DB, me(c), (await read(c, schema.sessionBody)).sessionId, Date.now()); return state(c); });
-app.post('/session/restart', async (c) => { await restartSession(c.env.DB, me(c), (await read(c, schema.sessionBody)).sessionId, Date.now()); return state(c); });
-app.post('/session/mode', async (c) => {
-  const b = await read(c, schema.modeBody);
-  return (await setMode(c.env.DB, me(c), b.sessionId, b.mode, Date.now())) === 'ok' ? state(c) : c.json({ error: LOCKED }, 409);
+const change = async (c: C, sessionId: string, to: Change) => {
+  const r = await changeSet(c.env.DB, me(c), sessionId, to, Date.now());
+  return r === 'ok' ? state(c) : c.json({ error: r === 'empty' ? NOTHING : LOCKED }, 409);
+};
+app.post('/session/swap', async (c) => change(c, (await read(c, schema.sessionBody)).sessionId, 'swap'));
+app.post('/session/previous', async (c) => change(c, (await read(c, schema.sessionBody)).sessionId, 'previous'));
+// How many problems, and how hard: for this session or a new one, and from now on if asked.
+app.post('/session/plan', async (c) => {
+  const { sessionId, remember, ...wish } = await read(c, schema.planBody), db = c.env.DB;
+  if (!(await getSettings(db, me(c))).onboarded) return c.json({ error: 'Finish setting up first' }, 409);
+  const r = sessionId ? await changeSet(db, me(c), sessionId, wish, Date.now()) : await ensureSession(db, me(c), { byUser: true, now: Date.now(), wish });
+  if (r === 'empty' || r === 'locked') return c.json({ error: r === 'empty' ? NOTHING : LOCKED }, 409);
+  if (remember) await db.prepare('UPDATE settings SET session_size = ?, difficulties = ? WHERE user_id = ?').bind(wish.size, JSON.stringify(wish.difficulties), me(c)).run();
+  return state(c);
 });
 app.put('/items/:id/result', async (c) => {
   const r = await setResult(c.env.DB, me(c), c.req.param('id'), await read(c, schema.resultBody), Date.now());
@@ -171,9 +182,9 @@ app.post('/import', async (c) => {
   // One atomic batch: either the whole backup replaces the current data or nothing changes.
   try { await db.batch([
     ...['practice_session', 'problem_state'].map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(user)),
-    db.prepare('UPDATE settings SET onboarded = ?, current_topic = ?, list = ?, timezone = ?, site = ?, theme = ?, reminder_minutes = ?, reminders_paused = ? WHERE user_id = ?').bind(Number(s.onboarded), s.currentTopic, s.list, s.timezone, s.site, s.theme, s.reminderMinutes, Number(s.remindersPaused), user),
+    db.prepare('UPDATE settings SET onboarded = ?, current_topic = ?, list = ?, timezone = ?, site = ?, theme = ?, reminder_minutes = ?, reminders_paused = ?, session_size = ?, difficulties = ? WHERE user_id = ?').bind(Number(s.onboarded), s.currentTopic, s.list, s.timezone, s.site, s.theme, s.reminderMinutes, Number(s.remindersPaused), s.sessionSize, JSON.stringify(s.difficulties), user),
     rows('problem_state', { user_id: 'userId', problem_id: 'problemId', knowledge: 'knowledge', queued_at: 'queuedAt', paused: 'paused' }, mine(b.problemStates)),
-    rows('practice_session', { id: 'id', user_id: 'userId', seq: 'seq', mode: 'mode', status: 'status', created_at: 'createdAt', last_activity_at: 'lastActivityAt', ended_at: 'endedAt', reminded_at: 'remindedAt', nudged_at: 'nudgedAt', snoozed_until: 'snoozedUntil' }, mine(b.sessions)),
+    rows('practice_session', { id: 'id', user_id: 'userId', seq: 'seq', mode: 'mode', status: 'status', created_at: 'createdAt', last_activity_at: 'lastActivityAt', ended_at: 'endedAt', reminded_at: 'remindedAt', nudged_at: 'nudgedAt', snoozed_until: 'snoozedUntil', plan: 'plan' }, mine(b.sessions)),
     rows('session_item', { id: 'id', session_id: 'sessionId', problem_id: 'problemId', slot: 'slot', position: 'position', outcome: 'outcome', prev_knowledge: 'prevKnowledge' }, b.items),
     rows('attempt', { id: 'id', item_id: 'itemId', problem_id: 'problemId', rating: 'rating', original_rating: 'originalRating', mode: 'mode', note: 'note', seconds: 'seconds', revealed: 'revealed', created_at: 'createdAt', edited_at: 'editedAt' }, b.attempts),
   ]); } catch (e) {

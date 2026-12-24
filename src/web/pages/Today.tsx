@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { daysBetween, localDay } from '../../core/clock.ts';
 import { patternOf, problemById } from '../../shared/problems.ts';
+import { nearbySet } from '../../core/sets.ts';
 import type { Rating, SessionItem } from '../../shared/types.ts';
 import { Hops, nextGap, Returns } from '../components/Hops.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { Menu } from '../components/Menu.tsx';
-import { Badge, EditRating, RATINGS, ratingName } from '../components/Rating.tsx';
+import { PlanPicker } from '../components/PlanPicker.tsx';
+import { Badge, EditRating, ratingName } from '../components/Rating.tsx';
+import { backIn, Review, useGaps } from '../components/Review.tsx';
 import { Learning, sessionFields } from '../components/Topic.tsx';
 import { Note } from '../components/Note.tsx';
 import { Clock, timerSeconds, useTimer } from '../components/Timer.tsx';
 import { dateLabel, links, returnsLabel, useStore } from '../store.tsx';
 
 const BREAK = 5; // days away before we say welcome back
-/** Rough minutes to spend before asking for help. New problems get longer. */
-const guideFor = (item: SessionItem) => (item.slot === 'C' ? 25 : 15);
 
 export function Today() {
   const { session, send, offset } = useStore();
@@ -27,51 +28,56 @@ export function Today() {
   }, [needsSession, send]);
 
   if (needsSession) return failed
-    ? <div className="panel solo"><h1>No question to show yet</h1><p>Choose a topic to learn in <a href="/settings">Settings</a>. You can also mark more problems as attempted in the <a href="/library">library</a>.</p><button onClick={() => { asked.current = false; setFailed(false); void send('POST', '/session/ensure', {}).then((ok) => setFailed(!ok)); }}>Try again</button></div>
+    ? <div className="panel solo"><h1>No question to show yet</h1><p>Nothing fits your usual session. Choose something else here, or change your topic or problem list in <a href="/settings">Settings</a>.</p><PlanPicker /><button onClick={() => { asked.current = false; setFailed(false); void send('POST', '/session/ensure', {}).then((ok) => setFailed(!ok)); }}>Try again</button></div>
     : <p className="muted" aria-busy="true">Preparing your session</p>;
   return session.status === 'active' ? <Active key={session.id} /> : <Finished />;
 }
 
 function Active() {
-  const { state, session, items, send, busy, offset } = useStore();
-  const firstPending = items.findIndex((i) => i.outcome === 'pending');
-  const [index, setIndex] = useState(Math.max(0, firstPending));
-  const at = Math.min(index, items.length - 1), item = items[at]!;
-  const answered = items.filter((i) => i.outcome !== 'pending').length;
-  const rated = items.some((i) => i.outcome === 'rated');
+  const { state, session, items: all, send, busy, offset } = useStore();
+  const items = all.filter((i) => i.outcome !== 'returned'), sessionId = session!.id, plan = session!.plan;
+  const [chosen, setChosen] = useState(''), [planning, setPlanning] = useState(false), [saved, setSaved] = useState<SessionItem | null>(null);
+  const item = items.find((i) => i.id === chosen) ?? items.find((i) => i.outcome === 'pending') ?? items[0]!, at = items.indexOf(item);
+  const answered = items.filter((i) => i.outcome !== 'pending').length, rated = items.some((i) => i.outcome === 'rated');
   const lastAt = Math.max(0, ...state.attempts.map((a) => a.createdAt));
   const back = answered === 0 && lastAt > 0 && daysBetween(lastAt, Date.now(), offset) >= BREAK;
   const fields = sessionFields(state.settings.currentTopic);
-  const low = session!.mode === 'low', sessionId = session!.id;
+  const seen = (id: string) => state.attempts.some((a) => a.problemId === id) || (state.problemStates.find((s) => s.problemId === id)?.knowledge ?? 'never') !== 'never';
+  const shown = plan.sets[plan.at]?.length ?? items.length, short = plan.size > shown;
+  const change = async (path: string) => { if (await send('POST', path, { sessionId })) { setChosen(''); setSaved(null); } };
 
-  const left = items.filter((i) => i.outcome === 'pending').reduce((n, i) => n + guideFor(i), 0);
   return (
     <>
-      {back && <p className="welcome">Good to see you. Here is one place to start{low ? '.' : ', or do just one question.'}</p>}
+      {back && <p className="welcome">Good to see you. Here is one place to start.</p>}
       <div className="desk">
-        <Question key={item.id} item={item} field={fields[at % 3]!} place={items.length > 1 ? `Problem ${at + 1} of ${items.length}` : 'Just this one'} onNext={() => { const n = items.findIndex((i) => i.outcome === 'pending'); if (n >= 0) setIndex(n); }} />
+        <Question key={item.id} item={item} field={fields[at % 3]!} place={items.length > 1 ? `Problem ${at + 1} of ${items.length}` : 'Just this one'} onNext={() => setChosen('')} onSaved={() => { setChosen(''); setSaved(item); scrollTo(0, 0); }}>
+          {saved && saved.id !== item.id && <Saved item={saved} onUndo={async () => { if (await send('PUT', `/items/${saved.id}/result`, { outcome: 'pending' })) { setChosen(saved.id); setSaved(null); } }} />}
+        </Question>
         <aside className="side" aria-label="This session">
           <section className="panel session">
-          <header><h2>This session</h2><span className="muted">{left ? `About ${left} min left` : 'All answered'}</span></header>
+          <header><h2>This session</h2><span className="muted">{answered} of {items.length} done</span></header>
+          {planning ? <PlanPicker sessionId={sessionId} more={answered > 0} onDone={() => { setPlanning(false); setChosen(''); setSaved(null); }} /> : <>
           <ol className="path-list" aria-label="Questions in this session">
             {items.map((i, n) => {
               const rating = state.attempts.find((a) => a.itemId === i.id)?.rating, p = problemById.get(i.problemId)!;
-              const status = rating ? ratingName(rating) : i.outcome === 'pending' ? `${p.difficulty}, about ${guideFor(i)} min` : i.outcome === 'not_seen' ? 'Not seen before' : 'Skipped';
+              const status = rating ? ratingName(rating) : i.outcome === 'pending' ? `${p.difficulty}, ${seen(p.id) ? 'revision' : 'new'}` : i.outcome === 'not_seen' ? 'Not seen before' : 'Skipped';
               return (
-                <li key={i.id}><button aria-current={n === at ? 'step' : undefined} onClick={() => setIndex(n)}>
+                <li key={i.id}><button aria-current={n === at ? 'step' : undefined} onClick={() => setChosen(i.id)}>
                   <span className="sr">Question {n + 1}, </span>{rating ? <Badge rating={rating} /> : <span className={`badge field f${fields[n % 3]}`} aria-hidden="true">{n + 1}</span>}
                   <span><strong>{p.name}</strong><span className="sr">, </span><span className="muted small">{status}</span></span>
                 </button></li>
               );
             })}
           </ol>
+          {short && <p className="muted small">Only {shown} {shown === 1 ? 'problem fits' : 'problems fit'} what you asked for right now.</p>}
           <footer>
-            {low
-              ? !rated && <button disabled={busy} onClick={() => send('POST', '/session/mode', { sessionId, mode: 'normal' })}>Back to a full session</button>
-              : !rated && items.length > 1 && <button disabled={busy} onClick={async () => { if (await send('POST', '/session/mode', { sessionId, mode: 'low' })) setIndex(0); }}>Low energy? Do just one</button>}
-            {rated && <button disabled={busy} onClick={() => send('POST', '/session/finish', { sessionId })}>End session here</button>}
-            <button className="quiet" disabled={busy} onClick={() => send('POST', '/session/restart', { sessionId })}>Swap these problems</button>
-          </footer>
+            <button disabled={busy} onClick={() => setPlanning(true)}>{answered ? 'Choose what comes next' : 'Change number or difficulty'}</button>
+            <div className="swap">
+              {nearbySet(plan, all, -1) !== null && <button className="quiet" disabled={busy} onClick={() => change('/session/previous')}>Previous set</button>}
+              <button className="quiet" disabled={busy} onClick={() => change('/session/swap')}>{nearbySet(plan, all, 1) !== null ? 'Next set' : 'Swap for others'}</button>
+            </div>
+            {rated && <button className="quiet" disabled={busy} onClick={() => send('POST', '/session/finish', { sessionId })}>End session here</button>}
+          </footer></>}
           </section>
           <Learning />
         </aside>
@@ -80,52 +86,48 @@ function Active() {
   );
 }
 
-function Question({ item, field, place, onNext }: { item: SessionItem; field: number; place: string; onNext: () => void }) {
+/** Confirms the last answer above the next problem, with a way back. */
+function Saved({ item, onUndo }: { item: SessionItem; onUndo: () => void }) {
+  const { memory, seq, busy, state } = useStore(), m = memory.get(item.problemId), a = state.attempts.find((x) => x.itemId === item.id);
+  return <p className="saved" role="status">{a ? <Badge rating={a.rating} /> : <span className="badge"><Icon name="skip" /></span>}<span><strong>{problemById.get(item.problemId)!.name}</strong> {a && m ? `comes back ${backIn(m.lastSeq + m.interval - seq)}` : 'was skipped'}.</span><button className="quiet" disabled={busy} onClick={onUndo}>Undo</button></p>;
+}
+
+function Question({ item, field, place, onNext, onSaved, children }: { item: SessionItem; field: number; place: string; onNext: () => void; onSaved: () => void; children: ReactNode }) {
   const { state, memory, send, busy, seq } = useStore();
   const p = problemById.get(item.problemId)!, { main, other } = links(p, state.settings.site);
   const attempt = state.attempts.find((a) => a.itemId === item.id);
   const past = state.attempts.filter((a) => a.problemId === p.id && a.itemId !== item.id);
   const lastNote = past.filter((a) => a.note).at(-1)?.note;
-  const [revealed, setRevealed] = useState(false), timer = useTimer(item.id), [rating, setRating] = useState(false);
-  const asking = timer.started || rating;
+  const [revealed, setRevealed] = useState(false), timer = useTimer(item.id), [open, setOpen] = useState(false), [rating, setRating] = useState<Rating | null>(null), gaps = useGaps(item);
+  const reviewing = open && item.outcome === 'pending';
   const learning = item.slot === 'C', knowledge = state.problemStates.find((s) => s.problemId === p.id)?.knowledge ?? 'never';
 
-  const rate = async (rating: Rating) => {
-    if (await send('PUT', `/items/${item.id}/result`, { outcome: 'rated', attemptId: crypto.randomUUID(), rating, seconds: timerSeconds(item.id), revealed })) timer.reset();
+  const save = async (note: string) => {
+    if (await send('PUT', `/items/${item.id}/result`, { outcome: 'rated', attemptId: crypto.randomUUID(), rating, note, seconds: timerSeconds(item.id), revealed })) { timer.reset(); onSaved(); }
   };
-  const mark = async (outcome: 'skipped' | 'not_seen') => { if (await send('PUT', `/items/${item.id}/result`, { outcome })) onNext(); };
+  const mark = async (outcome: 'skipped' | 'not_seen') => { if (await send('PUT', `/items/${item.id}/result`, { outcome })) onSaved(); };
   const last = past.at(-1);
   const why = last ? `Last time, on ${dateLabel(last.createdAt)}: ${ratingName(last.rating).toLowerCase()}. See what comes back to you.`
-    : knowledge !== 'never' ? 'You have solved this before. Try it again without notes.' : learning ? `New for you, from ${patternOf(p)}. Take your time with it.` : 'Try it from memory first.';
+    : knowledge !== 'never' ? 'You have solved this before. Try it again without notes.' : learning ? `New for you, from ${patternOf(p)}. Take all the time you need.` : 'Try it from memory first.';
   const undo = () => send('PUT', `/items/${item.id}/result`, { outcome: 'pending' });
 
-  const rateRef = useRef(rate); rateRef.current = rate;
-  const canRate = item.outcome === 'pending' && asking && !busy;
-  useEffect(() => {
-    if (!canRate) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target as HTMLElement).closest('input, textarea, select')) return;
-      const r = RATINGS[Number(e.key) - 1];
-      if (r) void rateRef.current(r.value);
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [canRate]);
-
   return (
-    <article className={`panel question ${attempt?.rating ?? ''} ${item.outcome === 'pending' && asking ? 'is-asking' : ''}`}>
+    <article className={`panel question ${attempt?.rating ?? ''} ${reviewing ? 'is-reviewing' : ''}`}>
+      {!reviewing && children}
       <div className={`stage field f${field}`}>
       <div className="meta"><span>{place}</span><span>{p.difficulty}</span>{learning && <span>Learning {patternOf(p)}</span>}{p.premium && <span>{p.neetcode ? 'Needs Premium on LeetCode' : 'Needs LeetCode Premium'}</span>}</div>
-      {item.outcome === 'pending' && !asking && <figure><Hops interval={memory.get(p.id)?.interval ?? 0} /><figcaption>Solve it on your own and you may not see it for {nextGap(memory.get(p.id)?.interval ?? 0)} sessions.</figcaption></figure>}
+      {item.outcome === 'pending' && !reviewing && <figure><Hops interval={memory.get(p.id)?.interval ?? 0} /><figcaption>Solve it on your own and you may not see it for {nextGap(memory.get(p.id)?.interval ?? 0)} sessions.</figcaption></figure>}
+      {reviewing && <figure><Returns key={rating} items={rating ? gaps.filter((g) => g.rating === rating) : gaps} /></figure>}
       {attempt && <figure><Returns items={[{ gap: Math.max(1, memory.get(p.id)!.lastSeq + memory.get(p.id)!.interval - seq), rating: attempt.rating }]} /></figure>}
       <h1>{p.name}</h1>
-      {item.outcome === 'pending' ? (
+      {item.outcome === 'pending' ? !reviewing && (
         <>
-          {!asking && <p className="why">{why}</p>}
-          {timer.started && <Clock timer={timer} guide={guideFor(item)} />}
+          <p className="why">{why}</p>
+          {timer.started && <Clock timer={timer} />}
           <div className="open">
-            <a className={`button ${asking ? 'quiet' : 'primary big'}`} href={main.url} target="_blank" rel="noreferrer" onClick={timer.start} onAuxClick={timer.start}>{timer.started ? 'Open again' : `Start on ${main.label}`}<Icon name="out" /></a>
-            {other && <a className="button quiet" href={other.url} target="_blank" rel="noreferrer" onClick={timer.start}>{timer.started ? other.label : `or on ${other.label}`}</a>}
+            <a className="button big" href={main.url} target="_blank" rel="noreferrer">Open on {main.label}<Icon name="out" /></a>
+            {other && <a className="button quiet" href={other.url} target="_blank" rel="noreferrer">or on {other.label}</a>}
+            <button className="done" onClick={() => setOpen(true)}>I'm done</button>
           </div>
         </>
       ) : attempt ? <p className="outcome"><Badge rating={attempt.rating} /><span><strong>{ratingName(attempt.rating)}</strong><span>Comes back: {returnsLabel(memory.get(p.id)!, seq).toLowerCase()}</span></span></p>
@@ -134,27 +136,16 @@ function Question({ item, field, place, onNext }: { item: SessionItem; field: nu
 
       {item.outcome === 'pending' ? (
         <>
-          {asking ? (
-            <section className="asking">
-              <h2 id="rate">How did it go?</h2>
-              <div className="ratings" role="group" aria-labelledby="rate">
-                {RATINGS.map((r, n) => (
-                  <button key={r.value} className={`rate ${r.value}`} disabled={busy} onClick={() => rate(r.value)}>
-                    <Icon name={r.value} /><strong>{r.name}</strong><span>{r.meaning}</span><kbd aria-hidden="true">{n + 1}</kbd>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {revealed && (
+          {reviewing && <Review problem={p} gaps={gaps} rating={rating} onRating={setRating} onSave={save} onBack={() => { setOpen(false); setRating(null); }} />}
+          {revealed && !reviewing && (
             <div className="hint">
               <p><strong>Topic:</strong> {p.topic}</p>
               {lastNote && <p><strong>Your last note:</strong> {lastNote}</p>}
               <p className="muted small">If this helped, "Needed help" is the honest rating.</p>
             </div>
           )}
-          <div className="extras">
-            {!asking && <button className="quiet" onClick={() => setRating(true)}>Already done? Rate it</button>}
+          {!reviewing && <div className="extras">
+            {!timer.started && <button className="quiet" onClick={timer.start}>Time myself</button>}
             {!learning && !revealed && <button className="quiet" onClick={() => setRevealed(true)}>{lastNote ? 'Show topic and my last note' : 'Need a nudge? Show topic'}</button>}
             {learning && !revealed && lastNote && <button className="quiet" onClick={() => setRevealed(true)}>Show my last note</button>}
             <button className="quiet" disabled={busy} onClick={() => mark('skipped')}>Skip</button>
@@ -162,7 +153,7 @@ function Question({ item, field, place, onNext }: { item: SessionItem; field: nu
               {!past.length && knowledge !== 'never' && <button disabled={busy} onClick={() => mark('not_seen')}>I have not seen this before</button>}
               <button disabled={busy} onClick={async () => { if (await send('PATCH', `/problems/${p.id}`, { paused: true })) await mark('skipped'); }}>Don't ask again</button>
             </Menu>
-          </div>
+          </div>}
         </>
       ) : attempt ? (
         <div className="result">
@@ -186,8 +177,8 @@ function Finished() {
   const [noting, setNoting] = useState('');
   const back = done && before > 0 && daysBetween(before, session!.endedAt!, offset) >= BREAK;
   const landed = items.filter((i) => i.outcome === 'rated').map((i) => { const m = memory.get(i.problemId)!; return { name: problemById.get(i.problemId)!.name, gap: Math.max(1, m.lastSeq + m.interval - seq), rating: m.lastRating }; });
-  const amount = landed.length === 1 ? 'One problem' : landed.length === 2 ? 'Two problems' : 'Three problems';
-  const best = landed.filter((l) => l.gap >= 5).sort((a, b) => b.gap - a.gap)[0], [changing, setChanging] = useState('');
+  const amount = landed.length === 1 ? 'One problem' : `${['', '', 'Two', 'Three', 'Four', 'Five'][landed.length] ?? landed.length} problems`;
+  const best = landed.filter((l) => l.gap >= 5).sort((a, b) => b.gap - a.gap)[0], [changing, setChanging] = useState(''), [planning, setPlanning] = useState(false);
   const own = [...memory.values()].filter((m) => m.greens > 0).length;
   return (
     <div className="desk">
@@ -218,7 +209,7 @@ function Finished() {
         <h2>So far</h2>
         <p className="so-far"><strong>{memory.size}</strong> {memory.size === 1 ? 'problem' : 'problems'} practised{own > 0 && <>, <strong>{own}</strong> solved on your own</>}.</p>
         <p className="muted">Close the tab, or keep going if you feel like it.</p>
-        <footer><button className={done ? '' : 'primary'} disabled={busy} onClick={() => send('POST', '/session/ensure', {})}>Prepare another session</button></footer>
+        {planning ? <PlanPicker onDone={() => setPlanning(false)} /> : <footer><button className={done ? '' : 'primary'} disabled={busy} onClick={() => send('POST', '/session/ensure', {})}>Prepare another session</button><button className="quiet" onClick={() => setPlanning(true)}>Choose number and difficulty</button></footer>}
         </section>
         <Learning />
       </aside>

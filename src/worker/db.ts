@@ -1,19 +1,20 @@
 import { offsetAt } from '../core/clock.ts';
 import { selectSession } from '../core/select.ts';
+import { nearbySet } from '../core/sets.ts';
 import { practicePool } from '../shared/problems.ts';
-import type { AppState, Attempt, Mode, Outcome, ProblemState, Session, SessionItem, Settings } from '../shared/types.ts';
+import type { AppState, Attempt, Difficulty, Mode, Outcome, Plan, ProblemState, Session, SessionItem, Settings } from '../shared/types.ts';
 
 type Row = Record<string, unknown>;
-const SESSION = 'id, seq, mode, status, created_at createdAt, last_activity_at lastActivityAt, ended_at endedAt, reminded_at remindedAt, nudged_at nudgedAt, snoozed_until snoozedUntil';
-const SETTINGS = 'onboarded, current_topic currentTopic, list, timezone, site, theme, reminder_minutes reminderMinutes, reminders_paused remindersPaused';
-/** Orders sessions from first to last. The rowid settles ties within a millisecond. */
+const SESSION = 'id, seq, mode, status, created_at createdAt, last_activity_at lastActivityAt, ended_at endedAt, reminded_at remindedAt, nudged_at nudgedAt, snoozed_until snoozedUntil, plan';
+const SETTINGS = 'onboarded, current_topic currentTopic, list, timezone, site, theme, reminder_minutes reminderMinutes, reminders_paused remindersPaused, session_size sessionSize, difficulties';
+/** Finds the latest session from first to last. The rowid settles ties within a millisecond. */
 const LATEST = 'ORDER BY created_at DESC, rowid DESC LIMIT 1';
 
-const toSettings = (r: Row) => ({ ...r, onboarded: !!r.onboarded, remindersPaused: !!r.remindersPaused }) as Settings;
+const toSettings = (r: Row) => ({ ...r, onboarded: !!r.onboarded, remindersPaused: !!r.remindersPaused, difficulties: JSON.parse(r.difficulties as string) }) as Settings;
+const toSession = (r: Row) => ({ ...r, plan: JSON.parse(r.plan as string) }) as unknown as Session;
 
 export async function getSettings(db: D1Database, user: string) { return toSettings((await db.prepare(`SELECT ${SETTINGS} FROM settings WHERE user_id = ?`).bind(user).first<Row>())!); }
-export const getActive = (db: D1Database, user: string) => db.prepare(`SELECT ${SESSION} FROM practice_session WHERE user_id = ? AND status = 'active'`).bind(user).first<Session>();
-const getLatest = (db: D1Database, user: string) => db.prepare(`SELECT ${SESSION} FROM practice_session WHERE user_id = ? ${LATEST}`).bind(user).first<Session>();
+export async function getActive(db: D1Database, user: string) { const r = await db.prepare(`SELECT ${SESSION} FROM practice_session WHERE user_id = ? AND status = 'active'`).bind(user).first<Row>(); return r && toSession(r); }
 
 /** Every query here is limited to one person. */
 export async function loadState(db: D1Database, user: string): Promise<Omit<AppState, 'push' | 'account'> & { devices: number }> {
@@ -30,7 +31,7 @@ export async function loadState(db: D1Database, user: string): Promise<Omit<AppS
   return {
     settings: toSettings(settings!.results[0]!),
     problemStates: states!.results.map((r) => ({ ...r, paused: !!r.paused })) as unknown as ProblemState[],
-    sessions: sessions!.results as unknown as Session[],
+    sessions: sessions!.results.map(toSession),
     items: items!.results as unknown as SessionItem[],
     attempts: attempts!.results.map((r) => ({ ...r, revealed: !!r.revealed })) as unknown as Attempt[],
     devices: devices!.results[0]!.n as number,
@@ -40,29 +41,33 @@ export async function loadState(db: D1Database, user: string): Promise<Omit<AppS
 const poolOf = (s: Pick<AppState, 'settings' | 'problemStates' | 'attempts'>) => practicePool(s.settings.list, [...s.problemStates.map((x) => x.problemId), ...s.attempts.map((x) => x.problemId)]);
 const isConflict = (e: unknown) => /UNIQUE constraint/i.test(String(e));
 
-function insertItems(db: D1Database, sessionId: string, picks: { problemId: string; slot: string }[]) {
-  return picks.map((p, i) => db.prepare('INSERT INTO session_item (id, session_id, problem_id, slot, position) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), sessionId, p.problemId, p.slot, i));
-}
+const insertItem = (db: D1Database, id: string, sessionId: string, p: { problemId: string; slot: string }, position: number) =>
+  db.prepare('INSERT INTO session_item (id, session_id, problem_id, slot, position) VALUES (?, ?, ?, ?, ?)').bind(id, sessionId, p.problemId, p.slot, position);
 
-interface NewSession { mode?: Mode; stamps?: Pick<Session, 'remindedAt' | 'nudgedAt'>; byUser: boolean; now: number }
+export interface Wish { size: number; difficulties: Difficulty[] }
+interface NewSession { wish?: Wish; byUser: boolean; now: number }
+
+/** Chooses questions the same way everywhere, so only what is asked for differs. */
+const choose = (s: Awaited<ReturnType<typeof loadState>>, seq: number, now: number, wish: Wish, exclude: Set<string>, strict: boolean) =>
+  selectSession({ problems: poolOf(s), states: s.problemStates, attempts: s.attempts, seq, now, offset: offsetAt(s.settings.timezone, now), currentTopic: s.settings.currentTopic, ...wish, exclude, strict });
 
 /** Returns the active session, creating it only if there is none. Safe to call twice or from two devices at once. */
 export async function ensureSession(db: D1Database, user: string, o: NewSession): Promise<'exists' | 'created' | 'empty'> {
   if (await getActive(db, user)) return 'exists';
   const s = await loadState(db, user);
   const last = s.sessions.at(-1);
-  // Skipped questions, and old ones put back by a restart, sit out one session. The learning question stays put.
+  // Skipped questions, and old ones swapped away, sit out one session. The learning question stays put.
   const exclude = new Set(s.items.filter((i) => i.sessionId === last?.id && (i.outcome === 'skipped' || (i.outcome === 'returned' && i.slot !== 'C'))).map((i) => i.problemId));
   const seq = Math.max(0, ...s.sessions.map((x) => x.seq ?? 0)) + 1;
-  const mode = o.mode ?? 'normal';
-  const picks = selectSession({ problems: poolOf(s), states: s.problemStates, attempts: s.attempts, seq, now: o.now, offset: offsetAt(s.settings.timezone, o.now), currentTopic: s.settings.currentTopic, mode, exclude });
+  const wish = o.wish ?? { size: s.settings.sessionSize, difficulties: s.settings.difficulties };
+  const picks = choose(s, seq, o.now, wish, exclude, !!o.wish);
   if (!picks.length) return 'empty';
   const id = crypto.randomUUID();
   try {
     await db.batch([
-      db.prepare(`INSERT INTO practice_session (id, user_id, seq, mode, status, created_at, last_activity_at, reminded_at, nudged_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`)
-        .bind(id, user, seq, mode, o.now, o.byUser ? o.now : null, o.stamps?.remindedAt ?? null, o.stamps?.nudgedAt ?? null),
-      ...insertItems(db, id, picks),
+      db.prepare(`INSERT INTO practice_session (id, user_id, seq, mode, status, created_at, last_activity_at, plan) VALUES (?, ?, ?, 'normal', 'active', ?, ?, ?)`)
+        .bind(id, user, seq, o.now, o.byUser ? o.now : null, JSON.stringify({ ...wish, sets: [], at: 0 } satisfies Plan)),
+      ...picks.map((p, i) => insertItem(db, crypto.randomUUID(), id, p, i)),
     ]);
     return 'created';
   } catch (e) {
@@ -115,40 +120,49 @@ export async function setResult(db: D1Database, user: string, itemId: string, r:
 }
 
 /** Ends a session early. Unanswered questions go back to the pool. Does nothing if it has already ended. */
-export async function endSession(db: D1Database, user: string, sessionId: string, now: number, restart = false) {
-  const active = `session_id = ?1 AND outcome = 'pending' AND EXISTS (SELECT 1 FROM practice_session WHERE id = ?1 AND status = 'active')`;
-  const before = await db.prepare(`SELECT ${SESSION} FROM practice_session WHERE id = ? AND user_id = ?`).bind(sessionId, user).first<Session>();
-  if (before?.status !== 'active') return null;
-  await db.batch([db.prepare(`UPDATE session_item SET outcome = '${restart ? 'returned' : 'released'}' WHERE ${active}`).bind(sessionId), settle(db, sessionId, now)]);
-  return before;
+export async function endSession(db: D1Database, user: string, sessionId: string, now: number) {
+  const active = await getActive(db, user);
+  if (active?.id !== sessionId) return;
+  await db.batch([db.prepare(`UPDATE session_item SET outcome = 'released' WHERE session_id = ? AND outcome = 'pending'`).bind(sessionId), settle(db, sessionId, now)]);
 }
 
-export async function restartSession(db: D1Database, user: string, sessionId: string, now: number) {
-  const before = await endSession(db, user, sessionId, now, true);
-  if (!before) return ensureSession(db, user, { byUser: true, now });
-  const ended = await getLatest(db, user);
-  // A restart with nothing answered is still the same reminder allowance, so restarting cannot cause extra messages.
-  return ensureSession(db, user, { byUser: true, now, mode: before.mode, stamps: ended?.status === 'closed' ? before : undefined });
-}
-
-/** Switches between a full session and a single question. */
-export async function setMode(db: D1Database, user: string, sessionId: string, mode: Mode, now: number): Promise<'ok' | 'locked'> {
-  const s = await loadState(db, user);
-  const session = s.sessions.find((x) => x.id === sessionId);
+export type Change = 'swap' | 'previous' | Wish;
+/**
+ * Changes the unanswered questions of the active session. Answered ones stay. Every set is remembered, so
+ * 'previous' brings one back, and 'swap' goes forward again before it picks anything new.
+ */
+export async function changeSet(db: D1Database, user: string, sessionId: string, change: Change, now: number): Promise<'ok' | 'locked' | 'empty'> {
+  const s = await loadState(db, user), session = s.sessions.find((x) => x.id === sessionId);
   if (session?.status !== 'active') return 'locked';
-  if (session.mode === mode) return 'ok';
   const items = s.items.filter((i) => i.sessionId === sessionId), pending = items.filter((i) => i.outcome === 'pending');
-  const setTo = db.prepare(`UPDATE practice_session SET mode = ?, last_activity_at = ? WHERE id = ? AND status = 'active'`).bind(mode, now, sessionId);
-  if (mode === 'low') {
-    await db.batch([setTo, ...pending.slice(1).map((i) => db.prepare(`DELETE FROM session_item WHERE id = ? AND outcome = 'pending'`).bind(i.id))]);
-    return 'ok';
+  const plan: Plan = { ...session.plan, sets: session.plan.sets.length ? [...session.plan.sets] : [[]] };
+  plan.sets[plan.at] = pending.map((i) => i.id);
+
+  let show: string[], added: { id: string; problemId: string; slot: string }[] = [];
+  const known = typeof change === 'string' ? nearbySet(plan, items, change === 'swap' ? 1 : -1) : null;
+  if (known !== null) { show = plan.sets[known]!; plan.at = known; }
+  else if (change === 'previous') return 'ok';
+  else {
+    const wish = change === 'swap' ? { size: pending.length, difficulties: plan.difficulties } : change;
+    const levels = new Map(poolOf(s).map((p) => [p.id, p.difficulty]));
+    // Asking for something else keeps the questions that already suit it.
+    const kept = change === 'swap' ? [] : pending.filter((i) => !wish.difficulties.length || wish.difficulties.includes(levels.get(i.problemId)!)).slice(0, wish.size);
+    const here = new Set(items.map((i) => i.problemId)), size = wish.size - kept.length;
+    if (size) added = choose(s, session.seq!, now, { ...wish, size }, here, true).filter((p) => !here.has(p.problemId)).map((p) => ({ ...p, id: crypto.randomUUID() }));
+    if (!kept.length && !added.length) return 'empty';
+    show = [...kept.map((i) => i.id), ...added.map((p) => p.id)];
+    Object.assign(plan, wish);
+    if (added.length || kept.length !== pending.length) { plan.sets.push(show); plan.at = plan.sets.length - 1; }
   }
-  if (items.length !== pending.length) return 'locked';
-  const keep = pending[0]!;
-  const picks = selectSession({ problems: poolOf(s), states: s.problemStates, attempts: s.attempts, seq: session.seq!, now, offset: offsetAt(s.settings.timezone, now), currentTopic: s.settings.currentTopic, mode });
-  // Keep the question already on screen and fill the other places around it.
-  const others = picks.filter((p) => p.problemId !== keep.problemId);
-  const extra = others.length < picks.length ? others : others.filter((p) => p.slot !== keep.slot);
-  await db.batch([setTo, ...extra.map((p, i) => db.prepare('INSERT INTO session_item (id, session_id, problem_id, slot, position) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), sessionId, p.problemId, p.slot, i + 1))]);
+  const ids = JSON.stringify(show), next = Math.max(...items.map((i) => i.position)) + 1;
+  try {
+    await db.batch([
+      db.prepare(`UPDATE session_item SET outcome = CASE outcome WHEN 'pending' THEN 'returned' ELSE 'pending' END WHERE session_id = ?1
+        AND ((outcome = 'pending' AND id NOT IN (SELECT value FROM json_each(?2))) OR (outcome = 'returned' AND id IN (SELECT value FROM json_each(?2))))`).bind(sessionId, ids),
+      ...added.map((p, i) => insertItem(db, p.id, sessionId, p, next + i)),
+      db.prepare(`UPDATE practice_session SET plan = ?, mode = 'normal' WHERE id = ?`).bind(JSON.stringify(plan), sessionId),
+      settle(db, sessionId, now),
+    ]);
+  } catch (e) { if (!isConflict(e)) throw e; } // The same change arrived twice, or from another device. Theirs stands.
   return 'ok';
 }

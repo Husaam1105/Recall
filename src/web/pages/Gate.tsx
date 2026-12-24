@@ -20,7 +20,7 @@ export function Gate({ onDone }: { onDone: () => Promise<void> }) {
   };
   return (
     <main className="gate">
-      <div className="stage field f1"><h1>Recall</h1><Hops interval={0} /><p>Three problems at a time. The right ones come back before you forget them.</p></div>
+      <div className="stage field f1"><h1>Recall</h1><Hops interval={0} /><p>A few problems at a time. The right ones come back before you forget them.</p></div>
       <div className="gate-form">
       <h2>{joining ? 'Create your account' : 'Welcome back'}</h2>
       <p className="muted">{joining ? 'Practise for coding interviews, one small session at a time.' : 'Sign in to pick up where you left off.'}</p>

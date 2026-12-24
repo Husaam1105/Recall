@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { problemById } from '../../src/shared/problems.ts';
 import { active, call, current, onboard, rate, setNow } from './harness.ts';
 import type { AppState } from '../../src/shared/types.ts';
 
@@ -45,16 +46,33 @@ describe('sessions', () => {
     expect(s.sessions.at(-1)).toMatchObject({ status: 'completed', seq: 1 });
     expect(current(s).map((i) => i.outcome)).toEqual(['rated', 'released', 'released']);
   });
-  it('low energy is one question, counts when done, and can be switched back first', async () => {
-    let s = await onboard(); const first = current(s)[0]!.id, id = active(s)!.id;
-    s = await call('POST', '/session/mode', { sessionId: id, mode: 'low' });
-    expect(current(s).map((i) => i.id)).toEqual([first]);
-    s = await call('POST', '/session/mode', { sessionId: id, mode: 'normal' });
-    expect(current(s)).toHaveLength(3); expect(current(s)[0]!.id).toBe(first);
-    await call('POST', '/session/mode', { sessionId: id, mode: 'low' });
-    s = await rate(first);
-    expect(s.sessions[0]).toMatchObject({ status: 'completed', mode: 'low' });
-    await call('POST', '/session/mode', { sessionId: id, mode: 'normal' }, 409);
+  const level = (x: AppState) => current(x).map((i) => problemById.get(i.problemId)!.difficulty), ids = (x: AppState) => current(x).map((i) => i.id);
+  it('one hard problem is a whole session, and counts in full', async () => {
+    let s = await onboard(); const sessionId = active(s)!.id;
+    s = await call('POST', '/session/plan', { sessionId, size: 1, difficulties: ['Hard'] });
+    expect(level(s)).toEqual(['Hard']); expect(s.settings).toMatchObject({ sessionSize: 3, difficulties: [] });
+    s = await rate(current(s)[0]!.id);
+    expect(s.sessions).toHaveLength(1); expect(s.sessions[0]).toMatchObject({ status: 'completed', mode: 'normal', seq: 1 });
+  });
+  it('a usual session is remembered and used from then on', async () => {
+    let s = await onboard();
+    s = await call('POST', '/session/plan', { sessionId: active(s)!.id, size: 2, difficulties: ['Medium'], remember: true }); expect(level(s)).toEqual(['Medium', 'Medium']);
+    for (const i of current(s)) await rate(i.id);
+    s = await call('POST', '/session/ensure', {}); expect(level(s)).toEqual(['Medium', 'Medium']);
+    await call('POST', '/session/finish', { sessionId: active(s)!.id });
+    s = await call('POST', '/session/plan', { size: 1, difficulties: ['Easy'] }); expect(level(s)).toEqual(['Easy']); expect(s.settings.sessionSize).toBe(2);
+  });
+  it('changing the plan keeps questions that already fit, and answered ones', async () => {
+    let s = await onboard(); const first = current(s)[0]!, sessionId = active(s)!.id;
+    s = await call('POST', '/session/plan', { sessionId, size: 5, difficulties: [] }); expect(ids(s)).toHaveLength(5); expect(s.items.some((i) => i.outcome === 'returned')).toBe(false);
+    await rate(first.id);
+    s = await call('POST', '/session/plan', { sessionId, size: 1, difficulties: ['Hard'] });
+    expect(current(s).map((i) => i.outcome)).toEqual(['rated', 'pending']); expect(level(s)[1]).toBe('Hard');
+  });
+  it('rejects impossible plans', async () => {
+    const s = await onboard(), sessionId = active(s)!.id;
+    for (const bad of [{ size: 0, difficulties: [] }, { size: 6, difficulties: [] }, { size: 2, difficulties: ['Brutal'] }]) await call('POST', '/session/plan', { sessionId, ...bad }, 400);
+    expect(await call('GET', '/state')).toEqual(s);
   });
   it('undoing the last rating reopens the session, until a newer one exists', async () => {
     let s = await onboard(); const items = current(s);
@@ -82,14 +100,29 @@ describe('sessions', () => {
     const ids = current(s).map((i) => i.problemId);
     expect(ids).toContain(a!.problemId); expect(ids).toContain(c!.problemId); expect(ids).not.toContain(b!.problemId);
   });
-  it('fresh restart swaps the old questions, keeps the learning one, and keeps ratings', async () => {
-    let s = await onboard(); const old = current(s);
-    s = await call('POST', '/session/restart', { sessionId: active(s)!.id });
-    expect(current(s).slice(0, 2).map((i) => i.problemId).filter((p) => old.some((o) => o.problemId === p))).toEqual([]);
-    expect(current(s)[2]!.problemId).toBe(old[2]!.problemId);
-    await rate(current(s)[0]!.id, 'red');
-    s = await call('POST', '/session/restart', { sessionId: active(s)!.id });
-    expect(s.attempts).toHaveLength(1); expect(s.sessions.filter((x) => x.status === 'active')).toHaveLength(1);
+  it('a swap replaces every open question and can be taken back, both ways', async () => {
+    let s = await onboard(); const one = ids(s), sessionId = active(s)!.id, go = (p: string) => call('POST', `/session/${p}`, { sessionId });
+    s = await go('swap'); const two = ids(s); expect(two).toHaveLength(3); expect(two.some((i) => one.includes(i))).toBe(false);
+    s = await go('swap'); const three = ids(s); expect(new Set([...one, ...two, ...three]).size).toBe(9);
+    expect(ids(await go('previous'))).toEqual(two); expect(ids(await go('previous'))).toEqual(one); expect(ids(await go('previous'))).toEqual(one);
+    expect(ids(await go('swap'))).toEqual(two); expect(ids(await go('swap'))).toEqual(three);
+    expect((await call('GET', '/state')).sessions).toHaveLength(1);
+  });
+  it('swapping keeps what was answered, and going back restores only what was open', async () => {
+    let s = await onboard(); const [a, b, c] = ids(s), sessionId = active(s)!.id;
+    await rate(a!, 'red'); s = await call('POST', '/session/swap', { sessionId });
+    expect(ids(s)).toHaveLength(3); expect(ids(s)[0]).toBe(a); await rate(ids(s)[1]!);
+    s = await call('POST', '/session/previous', { sessionId });
+    expect(s.attempts).toHaveLength(2); expect(current(s).filter((i) => i.outcome === 'pending').map((i) => i.id)).toEqual([b, c]);
+  });
+  it('two devices swapping at once leave one clean set', async () => {
+    let s = await onboard(); const sessionId = active(s)!.id;
+    await Promise.all([1, 2, 3].map(() => call('POST', '/session/swap', { sessionId })));
+    s = await call('GET', '/state'); expect(ids(s)).toHaveLength(3); expect(active(s)).toBeTruthy();
+  });
+  it('a finished session cannot be swapped', async () => {
+    let s = await onboard(); const sessionId = active(s)!.id; for (const i of current(s)) s = await rate(i.id);
+    for (const p of ['swap', 'previous']) await call('POST', `/session/${p}`, { sessionId }, 409);
   });
   it('"not seen before" returns a problem to the new pool, and undo restores it', async () => {
     let s = await onboard(); const i = current(s)[0]!; const known = (x: AppState) => x.problemStates.find((p) => p.problemId === i.problemId)!.knowledge;

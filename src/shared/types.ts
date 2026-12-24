@@ -1,14 +1,16 @@
 export type Rating = 'green' | 'yellow' | 'red';
+/** low: the old one-question session. No longer created, but still in people's history. */
 export type Mode = 'normal' | 'low';
+export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 export type Slot = 'A' | 'B' | 'C';
 export type Knowledge = 'never' | 'attempted' | 'confident';
-/** pending: not answered yet. released: left unanswered, back in the pool. returned: put back by a fresh restart. */
+/** pending: not answered yet. released: left unanswered, back in the pool. returned: put aside by a swap. */
 export type Outcome = 'pending' | 'rated' | 'skipped' | 'not_seen' | 'released' | 'returned';
 /** completed: at least one rating, moves the session clock. closed: no ratings, does not. */
 export type SessionStatus = 'active' | 'completed' | 'closed';
 
 export interface Problem {
-  id: string; name: string; topic: string; difficulty: 'Easy' | 'Medium' | 'Hard';
+  id: string; name: string; topic: string; difficulty: Difficulty;
   order: number; premium: boolean;
   leetcode: string | null; neetcode: string | null; takeuforward: string | null; geeksforgeeks: string | null; video: string | null;
 }
@@ -20,9 +22,11 @@ export interface Attempt {
   createdAt: number; editedAt: number | null;
 }
 export interface SessionItem { id: string; sessionId: string; problemId: string; slot: Slot; position: number; outcome: Outcome; prevKnowledge: Knowledge | null }
+/** What was asked for (no difficulties means any), and the ids of each set of questions shown so far. */
+export interface Plan { size: number; difficulties: Difficulty[]; sets: string[][]; at: number }
 export interface Session {
   id: string; seq: number | null; mode: Mode; status: SessionStatus; createdAt: number; lastActivityAt: number | null;
-  endedAt: number | null; remindedAt: number | null; nudgedAt: number | null; snoozedUntil: number | null;
+  endedAt: number | null; remindedAt: number | null; nudgedAt: number | null; snoozedUntil: number | null; plan: Plan;
 }
 export interface Settings {
   onboarded: boolean;
@@ -31,6 +35,8 @@ export interface Settings {
   /** Empty means revision only. */
   currentTopic: string; timezone: string; site: 'neetcode' | 'leetcode'; theme: 'system' | 'light' | 'dark';
   reminderMinutes: number; remindersPaused: boolean;
+  /** The usual session. No difficulties means any. */
+  sessionSize: number; difficulties: Difficulty[];
 }
 export interface AppState {
   account: { username: string; owner: boolean };

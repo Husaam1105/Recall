@@ -45,7 +45,7 @@ New people choose a starting point: **Starting fresh** (Arrays & Hashing onwards
 
 The code is in `src/core/select.ts` and `src/core/replay.ts`. It has no randomness: the same history always gives the same session.
 
-**The clock counts completed sessions, not days.** A session is completed once it has at least one rating. That includes low-energy and partial sessions. If nothing was rated, it closes and the clock does not move.
+**The clock counts completed sessions, not days.** A session is completed once it has at least one rating. That includes short and partial sessions, so one hard problem is a full day's work. If nothing was rated, it closes and the clock does not move.
 
 **After a rating, a problem becomes eligible again:**
 
@@ -53,15 +53,19 @@ The code is in `src/core/select.ts` and `src/core/replay.ts`. It has no randomne
 - Yellow ("Needed help"): 2 sessions later.
 - Green ("Solved it"): 5 sessions later, then 10, then 20 for repeated greens.
 - Red or yellow starts the climb again.
-- A low-energy green, or a green on a problem that was not due yet, keeps the interval but does not stretch it.
+- A green on a problem that was not due yet keeps the interval but does not stretch it.
 
-These are "eligible after" intervals, not deadlines. With at most three questions a session, some problems will wait longer. The app never counts them or calls them overdue.
+These are "eligible after" intervals, not deadlines. With a few questions a session, some problems will wait longer. The app never counts them or calls them overdue.
 
-**A full session has up to three places:**
+**You choose the size (1 to 5) and the difficulty**, for one session or as your usual. Only problems of that difficulty are picked, so a due problem of another difficulty waits. Problems you add from the library come whatever their difficulty, except in a session whose difficulty you have just chosen.
+
+**A session of three has three places:**
 
 1. **Needs work.** Anything you queued, then eligible red, yellow and green problems, longest unseen first.
 2. **Different pattern.** Old problems you have never rated here come first, rotating through patterns you practised least recently.
-3. **Current topic.** An eligible red or yellow problem from the topic, otherwise the next new one in the order of the list you chose. Old problems keep coming back even if you change list. With no old problems yet, a session has two new ones. In revision-only mode this place holds a third old problem.
+3. **Current topic.** An eligible red or yellow problem from the topic, otherwise the next new one in the order of the list you chose. Old problems keep coming back even if you change list. In revision-only mode this place holds another old problem.
+
+A session of one takes these places in turn, so revision and learning both keep moving. Two is the current topic plus places 1 and 2 in turn. Four and five add more of places 2 and 3. If nothing suits a place, it goes to more revision, then more of your topic, then the topics after it.
 
 Place 2 is reserved on purpose. In simulation, always putting red and due problems first left about 55 of 60 old problems untouched after 50 sessions. With the reserved place, more than 50 were revisited.
 
@@ -72,8 +76,9 @@ Place 2 is reserved on purpose. In simulation, always putting red and due proble
 
 **Other details**
 
-- The questions in a session are fixed once it is created. Editing an old rating affects later sessions only.
-- "Swap for a fresh session" keeps your ratings and replaces the unanswered old questions. The current-topic question stays.
+- The questions in a session stay the same until you change them. Editing an old rating affects later sessions only.
+- "Swap for others" replaces the unanswered questions. "Previous set" brings the last ones back. Ratings are always kept.
+- The timer is off unless you start it. Time never affects when a problem returns.
 - Skipped problems sit out one session. "Don't ask again" pauses a problem until you resume it in the library.
 - Nothing derived is stored. Intervals are recalculated from the full attempt history, so editing is always safe. The original rating is kept.
 

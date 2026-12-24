@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { decideReminder, snoozeUntil } from '../../src/core/reminders.ts';
 import type { Session, Settings } from '../../src/shared/types.ts';
 const ist = (s: string) => Date.parse(`${s}+05:30`);
-const settings: Settings = { onboarded: true, list: 'neetcode150', currentTopic: 'x', timezone: 'Asia/Kolkata', site: 'neetcode', theme: 'system', reminderMinutes: 660, remindersPaused: false };
-const session = (o: Partial<Session> = {}): Session => ({ id: 's', seq: 1, mode: 'normal', status: 'active', createdAt: ist('2026-12-01T20:00'), lastActivityAt: ist('2026-12-01T20:00'), endedAt: null, remindedAt: null, nudgedAt: null, snoozedUntil: null, ...o });
+const settings: Settings = { onboarded: true, list: 'neetcode150', currentTopic: 'x', timezone: 'Asia/Kolkata', site: 'neetcode', theme: 'system', reminderMinutes: 660, remindersPaused: false, sessionSize: 3, difficulties: [] };
+const session = (o: Partial<Session> = {}): Session => ({ id: 's', seq: 1, mode: 'normal', status: 'active', createdAt: ist('2026-12-01T20:00'), lastActivityAt: ist('2026-12-01T20:00'), endedAt: null, remindedAt: null, nudgedAt: null, snoozedUntil: null, plan: { size: 0, difficulties: [], sets: [], at: 0 }, ...o });
 /** Runs the cron every 15 minutes, like production. */
 function run(s: Session, from: string, days: number, set = settings) {
   const sent: string[] = []; s = { ...s };

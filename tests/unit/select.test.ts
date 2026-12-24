@@ -4,7 +4,7 @@ import { DP, patternOf, problemById } from '../../src/shared/problems.ts';
 import type { Attempt, Rating } from '../../src/shared/types.ts';
 import { attempt, attempted, D, inPattern, T0, PROBLEMS } from './helpers.ts';
 
-const base = (o: Partial<SelectInput> = {}): SelectInput => ({ problems: PROBLEMS, states: attempted('Arrays & Hashing', 'Trees', 'Stack'), attempts: [], seq: 1, now: T0, offset: 330, currentTopic: DP, mode: 'normal', ...o });
+const base = (o: Partial<SelectInput> = {}): SelectInput => ({ problems: PROBLEMS, states: attempted('Arrays & Hashing', 'Trees', 'Stack'), attempts: [], seq: 1, now: T0, offset: 330, currentTopic: DP, size: 3, difficulties: [], ...o });
 const at = (seq: number) => ({ seq, now: T0 + seq * D });
 const pat = (id: string) => patternOf(problemById.get(id)!);
 const slot = (input: SelectInput, s: string) => selectSession(input).find((x) => x.slot === s)?.problemId;
@@ -46,9 +46,33 @@ describe('selectSession', () => {
     expect(s).toHaveLength(3);
     expect(new Set(s.map((x) => pat(x.problemId))).size).toBe(3);
   });
-  it('low energy is exactly one question', () => {
-    expect(selectSession(base({ mode: 'low' }))).toHaveLength(1);
-    expect(selectSession(base({ mode: 'low', states: [] }))).toHaveLength(1);
+  const level = (id: string) => problemById.get(id)!.difficulty;
+  it.each([1, 2, 3, 4, 5])('gives exactly %s when asked, without repeats', (size) => {
+    for (const states of [base().states, []]) { const s = selectSession(base({ size, states })); expect(s).toHaveLength(size); expect(new Set(s.map((x) => x.problemId)).size).toBe(size); }
+  });
+  it('gives only the difficulties asked for, whatever else is due', () => {
+    const attempts = [attempt('two-sum', 1, 'red')];
+    expect(selectSession(base({ attempts, ...at(2), size: 2, difficulties: ['Medium'] })).map((x) => level(x.problemId))).toEqual(['Medium', 'Medium']);
+    expect(selectSession(base({ size: 1, difficulties: ['Hard'] })).map((x) => level(x.problemId))).toEqual(['Hard']);
+    expect(selectSession(base({ size: 5, difficulties: ['Easy', 'Hard'] })).map((x) => level(x.problemId))).not.toContain('Medium');
+  });
+  it('a beginner asking for one hard gets one, from a later topic if theirs has none', () => {
+    const s = selectSession(base({ states: [], currentTopic: 'Arrays & Hashing', size: 1, difficulties: ['Hard'] }));
+    expect(s).toHaveLength(1); expect(level(s[0]!.problemId)).toBe('Hard'); expect(pat(s[0]!.problemId)).toBe('Two Pointers');
+  });
+  it('someone who only ever does one a day still learns, retries and revises', () => {
+    const attempts: Attempt[] = [], slots = new Set<string>();
+    for (let seq = 1; seq <= 9; seq++) { const [x] = selectSession(base({ attempts, ...at(seq), size: 1 })); slots.add(x!.slot); attempts.push(attempt(x!.problemId, seq, 'red')); }
+    expect([...slots].sort()).toEqual(['A', 'B', 'C']); expect(new Set(attempts.map((a) => a.problemId)).size).toBeGreaterThan(3);
+  });
+  it('queued problems of another difficulty join a prepared session, but not one just asked for', () => {
+    const states = [...base().states, { problemId: 'n-queens', knowledge: 'never' as const, queuedAt: T0, paused: false }], o = { states, size: 1, difficulties: ['Easy' as const] };
+    expect(selectSession(base(o))[0]!.problemId).toBe('n-queens');
+    expect(level(selectSession(base({ ...o, strict: true }))[0]!.problemId)).toBe('Easy');
+  });
+  it('everything queued comes, up to the number asked for', () => {
+    const ids = ['n-queens', 'word-search', 'course-schedule', 'number-of-islands'], states = ids.map((problemId, i) => ({ problemId, knowledge: 'never' as const, queuedAt: T0 + i, paused: false }));
+    expect(selectSession(base({ states })).map((x) => x.problemId)).toEqual(ids.slice(0, 3));
   });
   it('queued problems come next: old ones in slot A, current-topic ones in slot C', () => {
     const states = [...base().states, { problemId: 'n-queens', knowledge: 'never' as const, queuedAt: T0, paused: false }, { problemId: 'house-robber', knowledge: 'never' as const, queuedAt: T0, paused: false }];
@@ -66,10 +90,10 @@ describe('selectSession', () => {
     expect(selectSession(base({ states })).map((x) => pat(x.problemId))).not.toContain('Stack');
   });
   it('still works with no studied topics, and when DP is finished', () => {
-    expect(selectSession(base({ states: [] })).map((x) => x.problemId)).toEqual(['climbing-stairs', 'min-cost-climbing-stairs']);
+    expect(selectSession(base({ states: [] })).map((x) => x.problemId)).toEqual(['climbing-stairs', 'min-cost-climbing-stairs', 'house-robber']);
     const attempts = inPattern(DP).map((p, i) => attempt(p.id, 1, 'green', { position: i }));
     expect(slot(base({ attempts, ...at(2) }), 'C')).toBeUndefined();
-    expect(selectSession(base({ attempts, ...at(2) }))).toHaveLength(2);
+    expect(selectSession(base({ attempts, ...at(2) }))).toHaveLength(3); // a third old problem takes its place
   });
   it('revision only: three old problems from three patterns, nothing new', () => {
     const s = selectSession(base({ currentTopic: '' }));
@@ -78,7 +102,7 @@ describe('selectSession', () => {
   });
   it('a beginner starts at the beginning, then revision joins in', () => {
     const start = base({ states: [], currentTopic: 'Arrays & Hashing' });
-    expect(selectSession(start).map((x) => x.problemId)).toEqual(['contains-duplicate', 'valid-anagram']);
+    expect(selectSession(start).map((x) => x.problemId)).toEqual(['contains-duplicate', 'valid-anagram', 'two-sum']);
     const attempts = [attempt('contains-duplicate', 1, 'green'), attempt('valid-anagram', 1, 'red', { position: 1 })];
     expect(slot({ ...start, attempts, ...at(2) }, 'C')).toBe('valid-anagram');
     expect(slot({ ...start, attempts, ...at(6) }, 'A')).toBe('contains-duplicate');

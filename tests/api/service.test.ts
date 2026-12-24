@@ -13,7 +13,7 @@ describe('access', () => {
     vi.setSystemTime(Date.now() + 181 * DAY); expect((await raw('GET', '/state')).status).toBe(401);
   });
   it('assistant endpoint needs its own token and exposes no practice content', async () => {
-    const s = await onboard(); await rate(current(s)[0]!.id, 'red', { note: 'secret note' });
+    const s = await onboard(); await rate(current(s)[0]!.id, 'red', { note: 'secret note' }); await call('POST', '/session/swap', { sessionId: active(s)!.id });
     expect((await raw('GET', '/assistant/status')).status).toBe(401);
     const r = await raw('GET', '/assistant/status', undefined, { cookie: '', authorization: 'Bearer robot' }), text = await r.text();
     expect(JSON.parse(text).activeSession).toMatchObject({ questions: 3, answered: 1 });
@@ -35,7 +35,7 @@ describe('backup', () => {
   it('export then import restores identical state', async () => {
     let s = await onboard(); await rate(current(s)[0]!.id, 'yellow', { note: 'off by one', seconds: 600, revealed: true });
     await call('POST', '/session/finish', { sessionId: active(s)!.id }); await call('POST', '/session/ensure', {});
-    await call('PATCH', '/settings', { reminderMinutes: 540, theme: 'dark' });
+    await call('PATCH', '/settings', { reminderMinutes: 540, theme: 'dark', sessionSize: 2, difficulties: ['Medium'] }); await call('POST', '/session/swap', { sessionId: active(await call('GET', '/state'))!.id });
     const before = await call('GET', '/state'), file = await (await raw('GET', '/export')).json();
     await onboard(['Graphs']); await call('PATCH', '/settings', { theme: 'light' });
     const after = await call('POST', '/import', file);
@@ -58,9 +58,9 @@ describe('reminders', () => {
     expect(await cron('2026-12-02T11:00', 20)).toBe(2);
     expect((await call('GET', '/state')).sessions).toHaveLength(1);
   });
-  it('restarting cannot earn extra messages', async () => {
+  it('swapping cannot earn extra messages', async () => {
     const s = await onboard(); await subscribe(); await cron('2026-12-02T11:00', 10);
-    await call('POST', '/session/restart', { sessionId: active(s)!.id });
+    await call('POST', '/session/swap', { sessionId: active(s)!.id });
     expect(await cron('2026-12-13T11:00', 20)).toBe(0);
   });
   it('prepares the next session itself after a finished one, but not on the same day', async () => {

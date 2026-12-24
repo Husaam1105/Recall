@@ -79,9 +79,10 @@ describe('people cannot reach each other', () => {
       await onboard(['Graphs']);
       expect(await status('PUT', `/items/${item}/result`, { outcome: 'skipped' })).toBe(404);
       expect(await status('PATCH', `/attempts/${attempt}`, { rating: 'green' })).toBe(404);
-      expect(await status('POST', '/session/mode', { sessionId, mode: 'low' })).toBe(409);
+      expect(await status('POST', '/session/plan', { sessionId, size: 1, difficulties: [] })).toBe(409);
       expect(await status('POST', '/push/snooze', { by: '1d', sessionId })).toBe(409);
-      for (const p of ['finish', 'restart']) await call('POST', `/session/${p}`, { sessionId });
+      await call('POST', '/session/finish', { sessionId });
+      for (const p of ['swap', 'previous']) await call('POST', `/session/${p}`, { sessionId }, 409);
       await call('PATCH', '/settings', { theme: 'dark', currentTopic: 'Graphs' });
       await call('PATCH', '/problems/two-sum', { knowledge: 'confident', queued: true });
       await call('POST', '/push/unsubscribe', { endpoint: 'https://fcm.googleapis.com/fcm/send/abc' });
@@ -106,11 +107,9 @@ describe('people cannot reach each other', () => {
 });
 
 describe('personal set-up', () => {
-  it('a beginner starts at Arrays and a reviser gets three old problems', async () => {
+  it('a beginner starts at the first Arrays problems', async () => {
     const s = await call('POST', '/onboarding', { currentTopic: 'Arrays & Hashing', states: [] });
-    expect(current(s).map((i) => i.problemId)).toEqual(['contains-duplicate', 'valid-anagram']);
-    const low = await call('POST', '/session/mode', { sessionId: active(s)!.id, mode: 'low' }); expect(current(low)).toHaveLength(1);
-    expect(current(await call('POST', '/session/mode', { sessionId: active(s)!.id, mode: 'normal' }))).toHaveLength(2);
+    expect(current(s).map((i) => i.problemId)).toEqual(['contains-duplicate', 'valid-anagram', 'two-sum']);
   });
   it('reminds each person at 11:00 where they live, in bounded batches', async () => {
     const send = vi.fn(async (_env: unknown, _user: string) => 1), people: string[] = [];

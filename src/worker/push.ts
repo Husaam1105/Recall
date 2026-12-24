@@ -81,7 +81,7 @@ export async function runReminders(env: Env, now: number, send: typeof sendPush 
     sent++; devices += w.devices;
     await send(env, w.userId, {
       title: 'Recall',
-      body: action === 'remind' ? 'Your next session is ready.' : 'Whenever you like: one question, about 10 minutes.',
+      body: action === 'remind' ? 'Your next session is ready.' : 'Whenever you like. One problem is enough.',
       url: `/?session=${w.id}`, sessionId: w.id!,
     });
   } catch (e) { console.error('A reminder failed:', e instanceof Error ? e.message : e); } // One person's problem must not stop the rest.
