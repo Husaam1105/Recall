@@ -4,10 +4,10 @@ import type { z } from 'zod';
 import * as schema from '../shared/schemas.ts';
 import { DAY, offsetAt } from '../core/clock.ts';
 import { snoozeUntil } from '../core/reminders.ts';
-import { allowed, checkPassword, hashPassword, requireOwner, requireUser, sameOrigin, sameText, sha256, signOut, startSession } from './auth.ts';
+import { allowed, allowedMe, checkPassword, hashPassword, requireOwner, requireUser, sameOrigin, sameText, sha256, signOut, startSession } from './auth.ts';
 import { endSession, ensureSession, getActive, getSettings, loadState, restartSession, setMode, setResult } from './db.ts';
 import { OWNER, type App, type Env, type User } from './env.ts';
-import { publicKey, runReminders, sendPush } from './push.ts';
+import { MAX_DEVICES, publicKey, runReminders, sendPush } from './push.ts';
 
 type C = Context<App>;
 const me = (c: C) => c.get('user').id;
@@ -54,10 +54,10 @@ const isTaken = (e: unknown) => /UNIQUE constraint failed: user\.username/i.test
 
 app.post('/signup', async (c) => {
   const b = await read(c, schema.signUpBody);
-  if (!(await allowed(c, b.username))) return c.json({ error: SLOW_DOWN }, 429);
+  if (!(await allowed(c))) return c.json({ error: SLOW_DOWN }, 429);
   // The access key claims the owner account, or recovers it if the password is lost.
-  const owner = !!c.env.ACCESS_KEY_HASH && sameText(await sha256(b.invite), c.env.ACCESS_KEY_HASH);
-  if (!owner && !(c.env.INVITE_CODE && sameText(b.invite, c.env.INVITE_CODE))) return c.json({ error: 'That invite code is not right. Ask the person who invited you for a new link.' }, 403);
+  const owner = b.accessKey !== undefined;
+  if (owner && !(c.env.ACCESS_KEY_HASH && sameText(await sha256(b.accessKey!), c.env.ACCESS_KEY_HASH))) return c.json({ error: 'That access key is not right' }, 403);
   const user: User = { id: owner ? OWNER : crypto.randomUUID(), username: b.username, password: await hashPassword(c.env, b.password) };
   try {
     await c.env.DB.batch([
@@ -81,7 +81,7 @@ app.post('/logout', (c) => { signOut(c); return c.json({ ok: true }); });
 app.use(requireUser);
 app.post('/account/password', async (c) => {
   const b = await read(c, schema.passwordBody), user = c.get('user');
-  if (!(await allowed(c, user.username))) return c.json({ error: SLOW_DOWN }, 429);
+  if (!(await allowedMe(c, 'password'))) return c.json({ error: SLOW_DOWN }, 429);
   if (!(await checkPassword(c.env, b.current, user.password))) return c.json({ error: 'Your current password is not right' }, 403);
   const password = await hashPassword(c.env, b.next);
   await c.env.DB.prepare('UPDATE user SET password = ? WHERE id = ?').bind(password, user.id).run();
@@ -90,13 +90,12 @@ app.post('/account/password', async (c) => {
 });
 app.post('/account/delete', async (c) => {
   const b = await read(c, schema.deleteBody), user = c.get('user');
-  if (!(await allowed(c, user.username))) return c.json({ error: SLOW_DOWN }, 429);
+  if (!(await allowedMe(c, 'password'))) return c.json({ error: SLOW_DOWN }, 429);
   if (!(await checkPassword(c.env, b.password, user.password))) return c.json({ error: 'That password is not right' }, 403);
   await c.env.DB.prepare('DELETE FROM user WHERE id = ?').bind(user.id).run(); // Everything else goes with it.
   signOut(c);
   return c.json({ ok: true });
 });
-app.get('/owner/invite', requireOwner, (c) => c.json({ url: c.env.INVITE_CODE ? `${new URL(c.req.url).origin}/?invite=${encodeURIComponent(c.env.INVITE_CODE)}` : null }));
 app.post('/owner/reset-password', requireOwner, async (c) => {
   const { username } = await read(c, schema.usernameBody);
   const password = [...crypto.getRandomValues(new Uint8Array(12))].map((n) => 'abcdefghjkmnpqrstuvwxyz23456789ab'[n % 32]).join('');
@@ -187,12 +186,15 @@ app.post('/import', async (c) => {
 app.post('/push/subscribe', async (c) => {
   if (!c.env.VAPID_PRIVATE_JWK) return c.json({ error: 'Notifications are not set up on this server' }, 409);
   const b = await read(c, schema.pushBody);
-  await c.env.DB.prepare('INSERT INTO push_subscription (endpoint, p256dh, auth, created_at, user_id) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (endpoint) DO UPDATE SET p256dh = ?2, auth = ?3, user_id = ?5').bind(b.endpoint, b.keys.p256dh, b.keys.auth, Date.now(), me(c)).run();
+  // The newest devices win, so one account cannot use up the message budget everyone shares.
+  await c.env.DB.batch([c.env.DB.prepare('INSERT INTO push_subscription (endpoint, p256dh, auth, created_at, user_id) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (endpoint) DO UPDATE SET p256dh = ?2, auth = ?3, created_at = ?4, user_id = ?5').bind(b.endpoint, b.keys.p256dh, b.keys.auth, Date.now(), me(c)),
+    c.env.DB.prepare('DELETE FROM push_subscription WHERE user_id = ?1 AND rowid NOT IN (SELECT rowid FROM push_subscription WHERE user_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)').bind(me(c), MAX_DEVICES)]);
   return state(c);
 });
 app.post('/push/unsubscribe', async (c) => { await c.env.DB.prepare('DELETE FROM push_subscription WHERE endpoint = ? AND user_id = ?').bind((await read(c, schema.unsubscribeBody)).endpoint, me(c)).run(); return state(c); });
 app.post('/push/test', async (c) => {
   if (!c.env.VAPID_PRIVATE_JWK) return c.json({ error: 'Notifications are not set up on this server' }, 409);
+  if (!(await allowedMe(c, 'test'))) return c.json({ error: SLOW_DOWN }, 429);
   return c.json({ sent: await sendPush(c.env, me(c), { title: 'Recall', body: 'Reminders are working on this device.', url: '/' }) });
 });
 app.post('/push/snooze', async (c) => {

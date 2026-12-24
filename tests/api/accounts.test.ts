@@ -7,16 +7,16 @@ const status = async (method: string, path: string, body?: unknown) => (await ra
 const PASSWORD = 'long enough password';
 
 describe('sign-up and sign-in', () => {
-  it('needs the invite code, a free username and a decent password', async () => {
-    const good = { username: 'Asha_1', password: PASSWORD, invite: 'invite', timezone: 'Europe/London' };
-    expect(await status('POST', '/signup', { ...good, invite: 'wrong' })).toBe(403);
+  it('is open to anyone with a free username and a decent password', async () => {
+    const good = { username: 'Asha_1', password: PASSWORD, timezone: 'Europe/London' };
+    expect(await status('POST', '/signup', { ...good, accessKey: 'wrong' })).toBe(403);
     expect(await status('POST', '/signup', { ...good, password: 'short' })).toBe(400);
     expect(await status('POST', '/signup', { ...good, username: 'a b' })).toBe(400);
     expect(await status('POST', '/signup', { ...good, timezone: 'Mars/Base' })).toBe(400);
     expect(await status('POST', '/signup', good)).toBe(200);
     expect(await status('POST', '/signup', { ...good, username: 'ASHA_1' })).toBe(409);
-    ctx.env = { ...ctx.env, INVITE_CODE: undefined }; expect(await status('POST', '/signup', { ...good, username: 'ravi' })).toBe(403);
-    ctx.env = { ...ctx.env, INVITE_CODE: 'invite' };
+    expect(await status('POST', '/signup', { ...good, username: 'ravi', accessKey: '' })).toBe(403);
+    expect((await as(await signUp('meera'), () => call('GET', '/state'))).account.owner).toBe(false);
   });
   it('signs in with the right password only, and never stores it', async () => {
     await signUp('asha');
@@ -25,6 +25,16 @@ describe('sign-up and sign-in', () => {
     expect([wrong.status, unknown.status]).toEqual([401, 401]); expect(await wrong.text()).toBe(await unknown.text());
     expect(JSON.stringify((await ctx.env.DB.prepare('SELECT * FROM user').all()).results)).not.toContain(PASSWORD);
     ctx.allow = false; expect(await status('POST', '/login', { username: 'asha', password: PASSWORD })).toBe(429);
+  });
+  it('strangers cannot use up someone\'s sign-in allowance', async () => {
+    await signUp('asha'); ctx.keys.length = 0;
+    await status('POST', '/login', { username: 'asha', password: 'nope' }); expect(ctx.keys).toEqual(['local']);
+    await status('POST', '/account/password', { current: 'nope', next: 'another long one' }); expect(ctx.keys[1]).toBe('password:owner');
+  });
+  it('keeps only the five newest devices', async () => {
+    for (let i = 0; i < 7; i++) await call('POST', '/push/subscribe', { endpoint: `https://fcm.googleapis.com/fcm/send/d${i}`, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } });
+    const { results } = await ctx.env.DB.prepare('SELECT endpoint FROM push_subscription ORDER BY rowid').all<{ endpoint: string }>();
+    expect(results.map((r) => r.endpoint.slice(-2))).toEqual(['d2', 'd3', 'd4', 'd5', 'd6']);
   });
   it('a claimed-by-nobody owner account cannot be signed into', async () => {
     await ctx.env.DB.prepare("UPDATE user SET username = 'ghost', password = '' WHERE id = 'owner'").run();
@@ -38,11 +48,9 @@ describe('sign-up and sign-in', () => {
     expect(await as(phone, () => status('GET', '/state'))).toBe(401);
     expect(await as(r.headers.get('set-cookie')!.split(';')[0]!, () => status('GET', '/state'))).toBe(200);
   });
-  it('the owner can invite and reset passwords; nobody else can', async () => {
+  it('the owner can reset passwords; nobody else can', async () => {
     const asha = await signUp('asha');
-    expect(await as(asha, () => status('GET', '/owner/invite'))).toBe(403);
     expect(await as(asha, () => status('POST', '/owner/reset-password', { username: 'owner_1' }))).toBe(403);
-    expect(await (await raw('GET', '/owner/invite')).json()).toEqual({ url: 'https://recall.test/?invite=invite' });
     const { password } = await (await raw('POST', '/owner/reset-password', { username: 'asha' })).json() as { password: string };
     expect(await as(asha, () => status('GET', '/state'))).toBe(401);
     expect(await status('POST', '/login', { username: 'asha', password })).toBe(200);
@@ -102,7 +110,7 @@ describe('personal set-up', () => {
   it('reminds each person at 11:00 where they live, in bounded batches', async () => {
     const send = vi.fn(async (_env: unknown, _user: string) => 1), people: string[] = [];
     for (let i = 0; i < PER_RUN + 2; i++) {
-      const c = await signUp(`user_${i}`, 'invite', i === 0 ? 'Europe/London' : 'Asia/Kolkata');
+      const c = await signUp(`user_${i}`, undefined, i === 0 ? 'Europe/London' : 'Asia/Kolkata');
       await as(c, async () => { await onboard(); await call('POST', '/push/subscribe', { endpoint: `https://fcm.googleapis.com/fcm/send/${i}`, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } }); });
       people.push(((await ctx.env.DB.prepare('SELECT id FROM user WHERE username = ?').bind(`user_${i}`).first())!.id) as string);
     }

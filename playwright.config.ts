@@ -5,7 +5,7 @@ const server = (port: number) => ({
 });
 export default defineConfig({
   testDir: 'tests/e2e', workers: 2, fullyParallel: false, timeout: 20_000, reporter: 'list',
-  use: { trace: 'retain-on-failure' },
+  use: { trace: 'retain-on-failure', contextOptions: { reducedMotion: 'reduce' } },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, baseURL: 'http://localhost:8791' } },
     { name: 'mobile', use: { ...devices['Pixel 7'], baseURL: 'http://localhost:8792' } },

@@ -12,7 +12,7 @@ import { dateLabel, useStore } from '../store.tsx';
 const PUSH_TEXT: Record<PushStatus, string> = {
   on: 'On for this device. Reminders arrive even when Recall is closed, as long as your browser and phone allow them.',
   off: 'Off for this device.',
-  blocked: 'Your browser is blocking notifications for Recall. Allow them in the site settings, then reload.',
+  blocked: 'Notifications are off in this browser. To get reminders, allow them for Recall in the site settings, then reload.',
   install: 'On iPhone and iPad, add Recall to your Home Screen from the Share menu, then open it from there to turn on reminders.',
   unsupported: 'This browser cannot receive notifications when it is closed. Try Chrome, Edge, Firefox or an installed Safari app.',
 };
@@ -43,14 +43,15 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <section>
+      <div className="boards">
+      <section className="panel">
         <h2>Practice</h2>
         <label className="row"><span>Problem list<small>{LISTS.find((l) => l.id === s.list)!.about}</small></span><select value={s.list} disabled={busy} onChange={(e) => set({ list: e.target.value as Settings['list'] })}>{LISTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
         <label className="row"><span>Current topic<small>Applies from your next session</small></span><select value={s.currentTopic} disabled={busy} onChange={(e) => set({ currentTopic: e.target.value })}><option value="">None, revision only</option>{PATTERNS.filter((t) => t === s.currentTopic || listProblems(s.list).some((p) => p.topic === t)).map((t) => <option key={t}>{t}</option>)}</select></label>
         <label className="row"><span>Open problems on</span><select value={s.site} disabled={busy} onChange={(e) => set({ site: e.target.value as Settings['site'] })}><option value="neetcode">NeetCode</option><option value="leetcode">LeetCode</option></select></label>
         <label className="row"><span>Theme</span><select value={s.theme} disabled={busy} onChange={(e) => set({ theme: e.target.value as Settings['theme'] })}><option value="system">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
       </section>
-      <section>
+      <section className="panel">
         <h2>Reminders</h2>
         <p className="muted">One message when a session is waiting. If you leave it, one more after three days, then nothing until you come back.</p>
         <p>{state.push.publicKey ? push && PUSH_TEXT[push] : 'Notifications are not set up on this server. The README explains how to add the keys.'}</p>
@@ -60,11 +61,11 @@ export function SettingsPage() {
         </div>}
         <TimeRow key={s.reminderMinutes} minutes={s.reminderMinutes} onSave={(reminderMinutes) => set({ reminderMinutes })} />
         <div className="row"><span>Time zone<small>{s.timezone.replace(/_/g, ' ')}</small></span>{offsetAt(deviceZone(), Date.now()) !== offset && <button disabled={busy} onClick={() => set({ timezone: deviceZone() })}>Use {deviceZone().replace(/_/g, ' ')}</button>}</div>
-        <label className="row"><span>Pause all reminders</span><input type="checkbox" checked={s.remindersPaused} disabled={busy} onChange={(e) => set({ remindersPaused: e.target.checked })} /></label>
+        <label className="row"><span>Pause all reminders</span><input type="checkbox" className="switch" checked={s.remindersPaused} disabled={busy} onChange={(e) => set({ remindersPaused: e.target.checked })} /></label>
         {snoozable && !s.remindersPaused && <label className="row"><span>Snooze this session{session.snoozedUntil && session.snoozedUntil > Date.now() ? ` (quiet until ${dateLabel(session.snoozedUntil)})` : ''}</span>
           <select value="" disabled={busy} onChange={(e) => send('POST', '/push/snooze', { by: e.target.value })}><option value="" disabled>Choose</option><option value="3h">3 hours</option><option value="1d">Until tomorrow</option><option value="3d">3 days</option><option value="7d">1 week</option></select></label>}
       </section>
-      <section>
+      <section className="panel">
         <h2>Backup</h2>
         <p className="muted">Your data syncs across your devices. A backup file is an extra copy that you keep.</p>
         <div className="open">
@@ -90,20 +91,19 @@ export function SettingsPage() {
       </section>
       {state.account.owner && <People />}
       <Account />
+      </div>
     </>
   );
 }
 
-/** Owner only: invite people and help them back in. */
+/** Owner only: helps people who forgot their password. */
 function People() {
   const { notify } = useStore();
-  const [url, setUrl] = useState<string | null>(null), [username, setUsername] = useState(''), [reset, setReset] = useState<{ username: string; password: string } | null>(null);
-  useEffect(() => { api<{ url: string | null }>('GET', '/owner/invite').then((r) => setUrl(r.url)).catch(() => {}); }, []);
+  const [username, setUsername] = useState(''), [reset, setReset] = useState<{ username: string; password: string } | null>(null);
   return (
-    <section>
+    <section className="panel">
       <h2>People</h2>
-      <p className="muted">Anyone with this link can create their own account. You cannot see their practice here, and they cannot see yours.</p>
-      {url ? <div className="row"><input readOnly aria-label="Invite link" value={url} onFocus={(e) => e.target.select()} /><button onClick={() => navigator.clipboard.writeText(url).then(() => notify('Invite link copied.'), () => notify('Could not copy. Select the link and copy it yourself.'))}>Copy link</button></div> : <p>Sign-up is closed. Set INVITE_CODE to open it.</p>}
+      <p className="muted">Anyone can create an account. If someone forgets their password, reset it here.</p>
       <form className="row" onSubmit={async (e) => { e.preventDefault(); try { const r = await api<{ password: string }>('POST', '/owner/reset-password', { username }); setReset({ username, password: r.password }); setUsername(''); } catch (err) { notify((err as Error).message); } }}>
         <input aria-label="Username to reset" placeholder="Username" autoCapitalize="none" autoComplete="off" required value={username} onChange={(e) => setUsername(e.target.value)} /><button>Reset password</button>
       </form>
@@ -117,10 +117,10 @@ function Account() {
   const [open, setOpen] = useState<'password' | 'delete' | null>(null), [current, setCurrent] = useState(''), [next, setNext] = useState('');
   const show = (v: typeof open) => { setOpen(open === v ? null : v); setCurrent(''); setNext(''); };
   return (
-    <section>
+    <section className="panel">
       <h2>Account</h2>
       <p>Signed in as <strong>{state.account.username}</strong></p>
-      <div className="open"><button onClick={signOut}>Sign out</button><button aria-expanded={open === 'password'} onClick={() => show('password')}>Change password</button><button aria-expanded={open === 'delete'} onClick={() => show('delete')}>Delete account</button></div>
+      <div className="open"><button onClick={signOut}>Sign out</button><button aria-expanded={open === 'password'} onClick={() => show('password')}>Change password</button><button className="quiet danger" aria-expanded={open === 'delete'} onClick={() => show('delete')}>Delete account</button></div>
       {open && <form className="hint form" onSubmit={async (e) => {
         e.preventDefault();
         if (open === 'password') { if (await send('POST', '/account/password', { current, next })) { show(null); notify('Password changed. Other devices are signed out.'); } }

@@ -14,7 +14,7 @@ npm run keys -- --local     # writes .dev.vars
 npm run dev                 # http://localhost:8787
 ```
 
-Create the owner account with the invite code `local-dev-key`, or any other account with `local-invite`.
+Anyone can create an account. For the owner account, open `/?owner` and use the access key `local-dev-key`.
 
 ## Deploy
 
@@ -27,16 +27,16 @@ npm run deploy
 npx wrangler secret bulk secrets.keys.txt
 ```
 
-Open the app, choose **Create an account**, and use the access key from `recall.keys.txt` as the invite code. That makes you the owner. Keep `recall.keys.txt` somewhere safe, such as a password manager, then delete both files. Later updates only need `npm run deploy`, plus `npm run db:remote` if there is a new file in `migrations/`.
+Open your site with `/?owner` at the end and create your account with the access key from `recall.keys.txt`. That makes you the owner. Keep `recall.keys.txt` somewhere safe, such as a password manager, then delete both files. Later updates only need `npm run deploy`, plus `npm run db:remote` if there is a new file in `migrations/`.
 
 **Lost the access key?** Generate a random one, then store its SHA-256 hash with `npx wrangler secret put ACCESS_KEY_HASH`.
 
 ## Accounts
 
-- **Inviting people:** the owner copies an invite link from **Settings, People**. To stop old links working, set a new code with `npx wrangler secret put INVITE_CODE`. Deleting that secret closes sign-up.
+- **Signing up:** anyone who opens the site can create an account. Share the plain address.
 - **Forgotten passwords:** the owner resets them in the same place and sends the new password privately. No email addresses are collected.
-- **Owner locked out:** create an account again with the access key. It sets a new username and password and keeps the owner's data.
-- **Security:** passwords are salted and hashed with PBKDF2 (100,000 rounds, the most Workers allows) together with a server secret. Sign-in is limited to about 10 tries a minute. Changing a password signs out every other device. Changing `SESSION_SECRET` invalidates every password, so avoid it.
+- **Owner locked out:** open `/?owner` and create an account again with the access key. It sets a new username and password and keeps the owner's data.
+- **Security:** passwords are salted and hashed with PBKDF2 (100,000 rounds, the most Workers allows) together with a server secret. Sign-in is limited to about 10 tries a minute from one address. Changing a password signs out every other device. Changing `SESSION_SECRET` invalidates every password, so avoid it.
 - **Privacy:** people cannot see each other's data. Whoever runs the Cloudflare account can read the database, and the sign-up page says so.
 
 New people choose a starting point: **Starting fresh** (Arrays & Hashing onwards), **Partway through** (a topic they pick) or **Revising** (old problems only). Nothing is assumed.
@@ -49,9 +49,9 @@ The code is in `src/core/select.ts` and `src/core/replay.ts`. It has no randomne
 
 **After a rating, a problem becomes eligible again:**
 
-- Red: next session.
-- Yellow: 2 sessions later.
-- Green: 5 sessions later, then 10, then 20 for repeated greens.
+- Red ("Not yet"): next session.
+- Yellow ("Needed help"): 2 sessions later.
+- Green ("Solved it"): 5 sessions later, then 10, then 20 for repeated greens.
 - Red or yellow starts the climb again.
 - A low-energy green, or a green on a problem that was not due yet, keeps the interval but does not stretch it.
 
@@ -81,7 +81,7 @@ Place 2 is reserved on purpose. In simulation, always putting red and due proble
 
 A job runs every 15 minutes. For each session it sends at most one reminder (11:00 in your time zone by default) and one nudge at least 72 hours later, then stays silent. If your last session is finished, it prepares the next one at reminder time on a later day. A reminder is recorded before it is sent, so a failure can lose one but never repeat one.
 
-Each run sends at most 6 messages, to stay within the free plan, and picks up the rest 15 minutes later. That covers about 48 people who share the same reminder time. Beyond that, raise `PER_RUN` in `src/worker/push.ts` on a paid plan.
+Each person can have reminders on 5 devices; adding another drops the oldest. Each run reminds at most 6 people, to stay within the free plan, and picks up the rest 15 minutes later. That covers about 48 people who share the same reminder time. Beyond that, raise `PER_RUN` in `src/worker/push.ts` on a paid plan.
 
 These are real push notifications and can arrive when Recall is closed. Limits to know about:
 

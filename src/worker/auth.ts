@@ -33,10 +33,14 @@ export async function checkPassword(env: Env, password: string, stored: string |
   const real = stored || `${'0'.repeat(32)}:${'0'.repeat(64)}`;
   return sameText(await hashPassword(env, password, real.split(':')[0]!), real) && !!stored;
 }
-export async function allowed(c: Context<App>, name: string) {
-  const ip = c.req.header('cf-connecting-ip') ?? 'local';
-  return (await Promise.all([ip, `user:${name}`].map((key) => c.env.AUTH_LIMIT.limit({ key })))).every((r) => r.success);
+/** Before sign-in the limit is per address, so nobody can lock someone else out by typing their username. The looser limit per username slows guessing from many addresses. */
+export async function allowed(c: Context<App>, name?: string) {
+  const checks = [c.env.AUTH_LIMIT.limit({ key: c.req.header('cf-connecting-ip') ?? 'local' })];
+  if (name) checks.push(c.env.NAME_LIMIT.limit({ key: name }));
+  return (await Promise.all(checks)).every((r) => r.success);
 }
+/** Once signed in, each person has their own allowance that nobody else can use up. */
+export const allowedMe = async (c: Context<App>, action: string) => (await c.env.AUTH_LIMIT.limit({ key: `${action}:${c.get('user').id}` })).success;
 
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'Lax', path: '/' } as const;
 /** The signature covers the password hash, so changing a password signs out every other device. */

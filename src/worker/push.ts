@@ -16,9 +16,10 @@ export function publicKey(env: Env): string | null {
   return btoa('\x04' + raw(x) + raw(y)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+export const MAX_DEVICES = 5;
 /** Sends to all of one person's devices and forgets devices that have unsubscribed. Returns how many accepted it. */
 export async function sendPush(env: Env, user: string, message: Message): Promise<number> {
-  const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM push_subscription WHERE user_id = ?').bind(user).all<Subscription>();
+  const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM push_subscription WHERE user_id = ? ORDER BY created_at DESC LIMIT ?').bind(user, MAX_DEVICES).all<Subscription>();
   const privateJWK = JSON.parse(env.VAPID_PRIVATE_JWK!);
   const sent = await Promise.all(results.map(async (s) => {
     try {
@@ -36,16 +37,18 @@ export async function sendPush(env: Env, user: string, message: Message): Promis
 }
 
 interface Waiting {
-  userId: string; timezone: string; reminderMinutes: number; lastEndedAt: number | null;
+  userId: string; devices: number; timezone: string; reminderMinutes: number; lastEndedAt: number | null;
   id: string | null; status: Session['status']; lastActivityAt: number | null; remindedAt: number | null; nudgedAt: number | null; snoozedUntil: number | null;
 }
 /** Keeps one run inside the free plan's limits. Anyone left over is picked up 15 minutes later, within the two-hour window. */
 export const PER_RUN = 6;
+const DEVICES_PER_RUN = 12;
 
 /** Runs every 15 minutes. Never looks at missed days: each person only ever has one active session. */
 export async function runReminders(env: Env, now: number, send: typeof sendPush = sendPush): Promise<number> {
   if (!env.VAPID_PRIVATE_JWK) return 0;
   const { results } = await env.DB.prepare(`SELECT u.user_id userId, u.timezone, u.reminder_minutes reminderMinutes,
+      (SELECT COUNT(*) FROM push_subscription WHERE user_id = u.user_id) devices,
       s.id, s.status, s.last_activity_at lastActivityAt, s.reminded_at remindedAt, s.nudged_at nudgedAt, s.snoozed_until snoozedUntil,
       (SELECT MAX(ended_at) FROM practice_session WHERE user_id = u.user_id) lastEndedAt
     FROM settings u LEFT JOIN practice_session s ON s.user_id = u.user_id AND s.status = 'active'
@@ -54,9 +57,9 @@ export async function runReminders(env: Env, now: number, send: typeof sendPush 
     ORDER BY u.user_id`).all<Waiting>();
 
   const offsets = new Map<string, number>();
-  let sent = 0;
-  for (const w of results) {
-    if (sent >= PER_RUN) break;
+  let sent = 0, devices = 0;
+  for (const w of results) try {
+    if (sent >= PER_RUN || (sent > 0 && devices + w.devices > DEVICES_PER_RUN)) break;
     const offset = offsets.get(w.timezone) ?? offsetAt(w.timezone, now);
     offsets.set(w.timezone, offset);
     if (!w.id) {
@@ -74,12 +77,12 @@ export async function runReminders(env: Env, now: number, send: typeof sendPush 
     const column = action === 'remind' ? 'reminded_at' : 'nudged_at';
     const claim = await env.DB.prepare(`UPDATE practice_session SET ${column} = ?, snoozed_until = NULL WHERE id = ? AND status = 'active' AND ${column} IS NULL`).bind(now, w.id).run();
     if (claim.meta.changes !== 1) continue;
-    sent++;
+    sent++; devices += w.devices;
     await send(env, w.userId, {
       title: 'Recall',
       body: action === 'remind' ? 'Your next session is ready.' : 'Whenever you like: one question, about 10 minutes.',
       url: `/?session=${w.id}`, sessionId: w.id!,
     });
-  }
+  } catch (e) { console.error('A reminder failed:', e instanceof Error ? e.message : e); } // One person's problem must not stop the rest.
   return sent;
 }

@@ -6,9 +6,9 @@ const blank = { app: 'recall', version: 1, exportedAt: 1, settings, problemState
 const DAY = 86_400_000;
 
 let people = 0;
-async function join(page: Page, code = 'local-invite') {
+async function join(page: Page, key = '') {
   const username = `user_${Date.now() % 1e6}_${people++}`;
-  await page.goto(`/?invite=${code}`);
+  await page.goto(key ? '/?owner' : '/'); if (key) await page.getByLabel('Owner access key').fill(key); else await page.getByRole('button', { name: 'Create an account' }).click();
   await page.getByLabel('Username').fill(username); await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByLabel('Username')).toBeHidden();
@@ -25,10 +25,15 @@ async function onboard(page: Page, signIn = true) {
   await page.getByLabel('What are you learning now?').selectOption('Dynamic Programming');
   for (const t of ['Arrays & Hashing', 'Trees', 'Stack']) await page.getByRole('checkbox', { name: new RegExp(`^${t}`) }).check();
   await page.getByRole('button', { name: 'Start first session' }).click();
-  await expect(page.getByRole('link', { name: 'Open on NeetCode' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Start on NeetCode' })).toBeVisible();
 }
 const title = (page: Page) => page.getByRole('heading', { level: 1 });
-const rate = (page: Page, name: string) => page.getByRole('group', { name: 'How did it go?' }).getByRole('button', { name }).click();
+const NAMES: Record<string, string> = { Green: 'Solved it', Yellow: 'Needed help', Red: 'Not yet' };
+async function rate(page: Page, name: string) {
+  const early = page.getByRole('button', { name: 'Already done? Rate it' }), group = page.getByRole('group', { name: 'How did it go?' });
+  await expect(early.or(group)).toBeVisible(); if (await early.isVisible()) await early.click();
+  await group.getByRole('button', { name: NAMES[name]! }).click();
+}
 const accessible = async (page: Page) => expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([]);
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/shots/${test.info().project.name}-${name}.png`, fullPage: true });
@@ -38,47 +43,48 @@ test('onboarding to a finished full session', async ({ page }) => {
   await noSideScroll(page); await accessible(page); await shot(page, '1-onboarding');
   await onboard(page, false);
   await noSideScroll(page); await accessible(page); await shot(page, '2-today');
-  await expect(page.locator('main')).not.toContainText(/Arrays|Trees|Stack/); // topic stays hidden
-  await expect(page.getByRole('link', { name: 'Open on NeetCode' })).toHaveAttribute('href', /^https:\/\/neetcode\.io\/problems\/.+\/question$/);
+  await expect(page.locator('.meta')).not.toContainText(/Arrays|Trees|Stack/); await expect(page.getByText('Topic:')).toBeHidden(); // topic stays hidden
+  await expect(page.getByRole('group', { name: 'How did it go?' })).toBeHidden(); // rating waits until you have started
+  await expect(page.getByRole('link', { name: 'Start on NeetCode' })).toHaveAttribute('href', /^https:\/\/neetcode\.io\/problems\/.+\/question$/);
   await rate(page, 'Red');
   await expect(page.getByText('Comes back: next session')).toBeVisible();
-  await page.getByLabel('Note (optional)').fill('Forgot the base case');
-  await page.getByRole('button', { name: 'Next question' }).click();
-  await page.keyboard.press('1');
+  await shot(page, '2b-rated'); await page.getByLabel('Leave yourself a note (optional)').fill('Forgot the base case');
+  await page.getByRole('button', { name: 'Next problem' }).click();
+  await page.getByRole('button', { name: 'Already done? Rate it' }).click(); await page.keyboard.press('1');
   await expect(page.getByText('Comes back: in 5 sessions')).toBeVisible();
   await page.getByRole('button', { name: 'Undo rating' }).click();
   await rate(page, 'Yellow'); await expect(page.getByText('Comes back: in 2 sessions')).toBeVisible();
-  await page.getByRole('button', { name: 'Next question' }).click();
-  await expect(page.getByText('Learning: Dynamic Programming')).toBeVisible();
+  await page.getByRole('button', { name: 'Next problem' }).click();
+  await expect(page.locator('.meta').getByText('Learning Dynamic Programming')).toBeVisible();
   await expect(title(page)).toHaveText('Climbing Stairs');
   await rate(page, 'Green');
-  await expect(title(page)).toHaveText('Session done');
-  await expect(page.getByLabel(/^Note on/).first()).toHaveValue('Forgot the base case');
+  await expect(title(page)).toHaveText('Done for today');
+  await expect(page.getByText('Forgot the base case')).toBeVisible();
   await accessible(page); await shot(page, '3-done');
-  await page.reload(); await expect(title(page)).toHaveText('Session done');
+  await page.reload(); await expect(title(page)).toHaveText('Done for today');
   await page.getByRole('button', { name: 'Prepare another session' }).click();
-  await expect(page.getByRole('link', { name: 'Open on NeetCode' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Start on NeetCode' })).toBeVisible();
 });
 
 test('refresh keeps the session, rating and timer', async ({ page }) => {
   await onboard(page); const first = await title(page).textContent();
-  await page.getByRole('button', { name: 'Start timer' }).click(); await page.waitForTimeout(1200);
+  const opened = page.waitForEvent('popup'); await page.getByRole('link', { name: 'Start on NeetCode' }).click(); await (await opened).close(); await expect(page.getByRole('timer')).toBeVisible(); await shot(page, '2a-started'); await accessible(page); await page.waitForTimeout(1200);
   await page.reload();
   await expect(title(page)).toHaveText(first!); await expect(page.getByRole('timer')).toBeVisible();
   await rate(page, 'Red'); await expect(page.getByText('Comes back')).toBeVisible();
   await page.reload();
   await expect(title(page)).not.toHaveText(first!);
-  await page.getByRole('button', { name: 'Question 1, Red' }).click(); await expect(title(page)).toHaveText(first!);
+  await page.getByRole('button', { name: /^Question 1, .*Not yet/ }).click(); await expect(title(page)).toHaveText(first!);
 });
 
 test('low energy is one question; partial sessions can end early', async ({ page }) => {
   await onboard(page);
-  await page.getByRole('button', { name: 'Low energy: just one question' }).click();
-  await expect(page.getByRole('list', { name: 'Questions in this session' })).toBeHidden();
-  await rate(page, 'Green'); await expect(title(page)).toHaveText('Session done');
+  await page.getByRole('button', { name: 'Low energy? Do just one' }).click();
+  await expect(page.getByRole('list', { name: 'Questions in this session' }).getByRole('listitem')).toHaveCount(1);
+  await rate(page, 'Green'); await expect(title(page)).toHaveText('Done for today');
   await page.getByRole('button', { name: 'Prepare another session' }).click();
   await rate(page, 'Yellow'); await page.getByRole('button', { name: 'End session here' }).click();
-  await expect(title(page)).toHaveText('Session done');
+  await expect(title(page)).toHaveText('Done for today');
 });
 
 test('coming back after a week: same session, no guilt', async ({ page }) => {
@@ -93,7 +99,7 @@ test('coming back after a week: same session, no guilt', async ({ page }) => {
   await expect(page.getByText('Good to see you.')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/overdue|missed|behind|streak|late\b/i);
   await shot(page, '4-return');
-  await page.getByRole('button', { name: 'Swap for a fresh session' }).click();
+  await page.getByRole('button', { name: 'Swap these problems' }).click();
   await expect(title(page)).not.toHaveText('Min Stack');
 });
 
@@ -102,20 +108,20 @@ test('library, progress and settings', async ({ page }) => {
   const nav = page.getByRole('navigation', { name: 'Main' });
   await nav.getByRole('link', { name: 'Library' }).click();
   await expect(page.getByText('150 problems. Your sessions use this list.')).toBeVisible();
-  await page.getByRole('button', { name: /^Trees/ }).click(); await expect(page.getByLabel('Solved before: Same Tree')).toBeChecked();
+  if (test.info().project.name === 'mobile') await page.getByLabel('Topic', { exact: true }).selectOption('Trees'); else await page.getByRole('button', { name: /^Trees/ }).click(); await expect(page.getByLabel('Solved before: Same Tree')).toBeChecked();
   await page.getByLabel('Solved before: Same Tree').click(); await expect(page.getByLabel('Solved before: Same Tree')).not.toBeChecked();
   await noSideScroll(page); await accessible(page); await shot(page, '5-library-topics');
   await page.getByLabel('Search problems').fill('aggressive cows'); await expect(page.getByText('0 problems')).toBeVisible();
   await page.getByRole('button', { name: 'Search everything' }).click();
   await expect(page.getByRole('link', { name: 'Aggressive Cows' })).toHaveAttribute('href', /geeksforgeeks|takeuforward/);
-  await page.getByLabel('Search problems').fill('word search'); await page.getByRole('button', { name: 'Practise next: Word Search', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Up next: Word Search', exact: true })).toBeVisible();
+  await page.getByLabel('Search problems').fill('word search'); await page.getByRole('button', { name: 'Add to next session: Word Search', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Added to next session: Word Search', exact: true })).toBeVisible();
   await noSideScroll(page); await accessible(page);
   await page.screenshot({ path: `test-results/shots/${test.info().project.name}-5-library.png` });
   await nav.getByRole('link', { name: 'Progress' }).click();
-  await expect(page.getByText(/You have solved 0 of the 1/)).toBeVisible();
+  await expect(page.getByText(/1 practised in Recall/)).toBeVisible();
   await page.getByLabel(/^Rating for/).selectOption('green');
-  await expect(page.getByText(/You have solved 1 of the 1/)).toBeVisible();
+  await expect(page.getByText(/1 practised in Recall, 1 solved on your own/)).toBeVisible();
   await noSideScroll(page); await accessible(page); await shot(page, '6-progress');
   await nav.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('combobox', { name: /^Theme/ }).selectOption('dark');
@@ -137,8 +143,8 @@ test('a beginner starts at the beginning, and comes back with a password', async
   await expect(title(page)).toContainText(username); await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('button', { name: 'Start first session' })).toBeHidden(); // nothing is assumed
   await page.getByRole('radio', { name: /Starting fresh/ }).check(); await page.getByRole('button', { name: 'Start first session' }).click();
-  await expect(title(page)).toHaveText('Contains Duplicate'); await page.getByRole('button', { name: "Don't ask again" }).click();
-  await page.getByRole('button', { name: 'Undo' }).click(); await expect(page.getByText('Learning: Arrays & Hashing')).toBeVisible();
+  await expect(title(page)).toHaveText('Contains Duplicate'); await page.getByLabel('More options').click(); await page.getByRole('button', { name: "Don't ask again" }).click();
+  await page.getByRole('button', { name: 'Undo' }).click(); await expect(page.locator('.meta').getByText('Learning Arrays & Hashing')).toBeVisible();
   await rate(page, 'Yellow'); await expect(page.getByText('Comes back')).toBeVisible();
   await page.goto('/settings'); await expect(page.getByRole('heading', { name: 'People' })).toBeHidden();
   await accessible(page); await noSideScroll(page); await shot(page, '11-settings');
@@ -146,18 +152,17 @@ test('a beginner starts at the beginning, and comes back with a password', async
   await page.getByLabel('Username').fill(username); await page.getByLabel('Password', { exact: true }).fill('wrong password'); await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toHaveText('That username and password do not match');
   await page.getByLabel('Password', { exact: true }).fill('correct horse battery'); await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('link', { name: 'Progress' }).click(); await expect(page.getByText(/of the 1 problem/)).toBeVisible();
+  await page.getByRole('link', { name: 'Progress' }).click(); await expect(page.getByText(/1 practised in Recall/)).toBeVisible();
 });
 
-test('the owner invites people and resets a password; revision-only works', async ({ page }) => {
+test('the owner resets a password; revision-only works', async ({ page }) => {
   const friend = await join(page);
   await page.getByRole('radio', { name: /Revising/ }).check(); await page.getByRole('button', { name: 'Select all topics' }).click(); await shot(page, '12-revise');
   await page.getByRole('button', { name: 'Start first session' }).click();
-  await expect(page.getByText('From memory')).toBeVisible(); await expect(page.getByRole('button', { name: /^Question 3/ })).toBeVisible();
+  await expect(page.getByText('You have solved this before')).toBeVisible(); await expect(page.getByRole('button', { name: /^Question 3/ })).toBeVisible();
   await page.context().clearCookies(); await join(page, 'local-dev-key');
-  await page.getByRole('radio', { name: /Starting fresh/ }).check(); await page.getByRole('button', { name: 'Start first session' }).click(); await expect(page.getByText('Learning:')).toBeVisible();
+  await page.getByRole('radio', { name: /Starting fresh/ }).check(); await page.getByRole('button', { name: 'Start first session' }).click(); await expect(page.locator('.meta').getByText('Learning ')).toBeVisible();
   await page.goto('/settings');
-  await expect(page.getByLabel('Invite link')).toHaveValue(/\?invite=local-invite$/);
   await page.getByLabel('Username to reset').fill(friend); await page.getByRole('button', { name: 'Reset password' }).click();
   await expect(page.getByText(`New password for ${friend}`)).toBeVisible(); await accessible(page); await noSideScroll(page); await shot(page, '13-owner');
 });

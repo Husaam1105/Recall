@@ -15,7 +15,7 @@ const note = z.string().max(4000);
 
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,24}$/, 'Use 3 to 24 letters, numbers or underscores');
 const password = z.string().min(10, 'Use at least 10 characters').max(200);
-export const signUpBody = z.object({ username, password, invite: z.string().trim().min(1, 'Enter your invite code').max(200), timezone });
+export const signUpBody = z.object({ username, password, accessKey: z.string().trim().max(200).optional(), timezone });
 export const loginBody = z.object({ username: z.string().trim().toLowerCase().max(200), password: z.string().max(200) });
 export const passwordBody = z.object({ current: z.string().max(200), next: password });
 export const usernameBody = z.object({ username });

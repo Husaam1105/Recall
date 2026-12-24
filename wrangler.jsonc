@@ -5,8 +5,8 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "recall", "database_id": "d5afe495-9231-4e7b-96be-2b3fac25c31f", "migrations_dir": "migrations" }],
-  // At most 10 sign-in or sign-up tries a minute for each address and each username.
-  "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4100", "simple": { "limit": 10, "period": 60 } }],
+  // AUTH_LIMIT: sign-in and sign-up tries a minute from one address. NAME_LIMIT: tries a minute at one username from anywhere.
+  "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4100", "simple": { "limit": 10, "period": 60 } }, { "name": "NAME_LIMIT", "namespace_id": "4101", "simple": { "limit": 100, "period": 60 } }],
   "vars": { "VAPID_CONTACT": "https://recall.steltoniq.workers.dev" },
   "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": true }

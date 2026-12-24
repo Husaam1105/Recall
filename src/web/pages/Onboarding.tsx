@@ -30,22 +30,22 @@ export function Onboarding() {
   return (
     <main className="page setup">
       <h1>Hi {state.account.username}, where are you with DSA?</h1>
-      <p className="lead">You can change this whenever you like.</p>
+      <p className="lead">Recall gives you up to three problems at a time and brings each one back before you forget it. You can change this answer later.</p>
       <div className="paths" role="radiogroup" aria-label="Where are you with DSA?">
-        {PATHS.map(([v, name, text]) => (
-          <label key={v} className="path"><input type="radio" name="path" checked={path === v} onChange={() => setPath(v)} /><span><strong>{name}</strong><span className="muted">{text}</span></span></label>
+        {PATHS.map(([v, name, text], n) => (
+          <label key={v} className={`path field f${n + 1}`}><input type="radio" name="path" checked={path === v} onChange={() => setPath(v)} /><span><strong>{name}</strong><span className="muted">{text}</span></span></label>
         ))}
       </div>
-      {path && <section>
+      {path && <section className="panel">
         <h2><label htmlFor="list">Which problems?</label></h2>
         <select id="list" value={list} onChange={(e) => { setList(e.target.value as ListId); setKnown({}); setTopic(''); }}>{LISTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
         <p className="muted">{listProblems(list).length.toLocaleString('en-IN')} problems. {LISTS.find((l) => l.id === list)!.about}</p>
       </section>}
-      {path === 'partway' && <section>
+      {path === 'partway' && <section className="panel">
         <h2><label htmlFor="topic">What are you learning now?</label></h2>
         <select id="topic" value={topic} onChange={(e) => setTopic(e.target.value)}><option value="" disabled>Choose a topic</option>{PATTERNS.map((t) => <option key={t}>{t}</option>)}</select>
       </section>}
-      {(path === 'partway' || path === 'revise') && <section>
+      {(path === 'partway' || path === 'revise') && <section className="panel">
         <h2>Which topics have you studied before?</h2>
         <p className="muted">These count as attempted, not mastered. Recall will check a few at a time.</p>
         {earlier.length > 0 && <button onClick={() => setTopics(earlier, 'attempted')}>{path === 'revise' ? 'Select all topics' : `Select everything before ${current}`}</button>}

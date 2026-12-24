@@ -10,11 +10,10 @@ const accessKey = local ? 'local-dev-key' : randomBytes(20).toString('hex').matc
 const assistant = local ? 'local-assistant-token' : randomBytes(32).toString('base64url');
 const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
 const { kty, crv, x, y, d } = await webcrypto.subtle.exportKey('jwk', pair.privateKey);
-const invite = local ? 'local-invite' : randomBytes(9).toString('base64url');
-const secrets = { SESSION_SECRET: randomBytes(32).toString('hex'), INVITE_CODE: invite, ACCESS_KEY_HASH: hash(accessKey), ASSISTANT_TOKEN_HASH: hash(assistant), VAPID_PRIVATE_JWK: JSON.stringify({ kty, crv, x, y, d }) };
+const secrets = { SESSION_SECRET: randomBytes(32).toString('hex'), ACCESS_KEY_HASH: hash(accessKey), ASSISTANT_TOKEN_HASH: hash(assistant), VAPID_PRIVATE_JWK: JSON.stringify({ kty, crv, x, y, d }) };
 if (local) writeFileSync(varsFile, Object.entries(secrets).map(([k, v]) => `${k}='${v}'`).join('\n') + '\n');
 else {
   writeFileSync(varsFile, JSON.stringify(secrets, null, 2) + '\n');
-  writeFileSync(keysFile, `Owner access key (use it as the invite code to create or recover the owner account):\n${accessKey}\n\nAssistant token (read-only status):\n${assistant}\n\nInvite code for everyone else:\n${invite}\n`);
+  writeFileSync(keysFile, `Owner access key (open your site with /?owner at the end to create or recover the owner account):\n${accessKey}\n\nAssistant token (read-only status):\n${assistant}\n`);
 }
-console.log(local ? 'Wrote .dev.vars. Create the owner account with the code local-dev-key, or another account with local-invite.' : `Wrote ${keysFile} (yours to keep) and ${varsFile} (upload with: npx wrangler secret bulk ${varsFile}, then delete it).`);
+console.log(local ? 'Wrote .dev.vars. Create the owner account at /?owner with the access key local-dev-key.' : `Wrote ${keysFile} (yours to keep) and ${varsFile} (upload with: npx wrangler secret bulk ${varsFile}, then delete it).`);
