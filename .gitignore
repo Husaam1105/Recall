@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.keys.txt
+test-results/
+playwright-report/
+backups/
