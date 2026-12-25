@@ -132,7 +132,7 @@ app.patch('/problems/:id', async (c) => {
   return state(c);
 });
 
-const COLUMNS = { currentTopic: 'current_topic', list: 'list', timezone: 'timezone', site: 'site', theme: 'theme', reminderMinutes: 'reminder_minutes', remindersPaused: 'reminders_paused', sessionSize: 'session_size', difficulties: 'difficulties' } as const;
+const COLUMNS = { currentTopic: 'current_topic', list: 'list', timezone: 'timezone', site: 'site', theme: 'theme', reminderMinutes: 'reminder_minutes', remindersPaused: 'reminders_paused', sessionSize: 'session_size', difficulties: 'difficulties', topics: 'topics' } as const;
 app.patch('/settings', async (c) => {
   const entries = Object.entries(await read(c, schema.settingsPatch)) as [keyof typeof COLUMNS, string | number | boolean | string[]][];
   if (entries.length) await c.env.DB.prepare(`UPDATE settings SET ${entries.map(([k]) => `${COLUMNS[k]} = ?`).join(', ')} WHERE user_id = ?`).bind(...entries.map(([, v]) => (typeof v === 'boolean' ? Number(v) : Array.isArray(v) ? JSON.stringify(v) : v)), me(c)).run();
@@ -152,13 +152,13 @@ const change = async (c: C, sessionId: string, to: Change) => {
 };
 app.post('/session/swap', async (c) => change(c, (await read(c, schema.sessionBody)).sessionId, 'swap'));
 app.post('/session/previous', async (c) => change(c, (await read(c, schema.sessionBody)).sessionId, 'previous'));
-// How many problems, and how hard: for this session or a new one, and from now on if asked.
+// How many problems, how hard, and from which topics: for this session or a new one, and from now on if asked.
 app.post('/session/plan', async (c) => {
   const { sessionId, remember, ...wish } = await read(c, schema.planBody), db = c.env.DB;
   if (!(await getSettings(db, me(c))).onboarded) return c.json({ error: 'Finish setting up first' }, 409);
   const r = sessionId ? await changeSet(db, me(c), sessionId, wish, Date.now()) : await ensureSession(db, me(c), { byUser: true, now: Date.now(), wish });
   if (r === 'empty' || r === 'locked') return c.json({ error: r === 'empty' ? NOTHING : LOCKED }, 409);
-  if (remember) await db.prepare('UPDATE settings SET session_size = ?, difficulties = ? WHERE user_id = ?').bind(wish.size, JSON.stringify(wish.difficulties), me(c)).run();
+  if (remember) await db.prepare('UPDATE settings SET session_size = ?, difficulties = ?, topics = ? WHERE user_id = ?').bind(wish.size, JSON.stringify(wish.difficulties), JSON.stringify(wish.topics), me(c)).run();
   return state(c);
 });
 app.put('/items/:id/result', async (c) => {
@@ -185,7 +185,7 @@ app.post('/import', async (c) => {
   // One atomic batch: either the whole backup replaces the current data or nothing changes.
   try { await db.batch([
     ...['practice_session', 'problem_state'].map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(user)),
-    db.prepare('UPDATE settings SET onboarded = ?, current_topic = ?, list = ?, timezone = ?, site = ?, theme = ?, reminder_minutes = ?, reminders_paused = ?, session_size = ?, difficulties = ? WHERE user_id = ?').bind(Number(s.onboarded), s.currentTopic, s.list, s.timezone, s.site, s.theme, s.reminderMinutes, Number(s.remindersPaused), s.sessionSize, JSON.stringify(s.difficulties), user),
+    db.prepare('UPDATE settings SET onboarded = ?, current_topic = ?, list = ?, timezone = ?, site = ?, theme = ?, reminder_minutes = ?, reminders_paused = ?, session_size = ?, difficulties = ?, topics = ? WHERE user_id = ?').bind(Number(s.onboarded), s.currentTopic, s.list, s.timezone, s.site, s.theme, s.reminderMinutes, Number(s.remindersPaused), s.sessionSize, JSON.stringify(s.difficulties), JSON.stringify(s.topics), user),
     rows('problem_state', { user_id: 'userId', problem_id: 'problemId', knowledge: 'knowledge', queued_at: 'queuedAt', paused: 'paused' }, mine(b.problemStates)),
     rows('practice_session', { id: 'id', user_id: 'userId', seq: 'seq', mode: 'mode', status: 'status', created_at: 'createdAt', last_activity_at: 'lastActivityAt', ended_at: 'endedAt', reminded_at: 'remindedAt', nudged_at: 'nudgedAt', snoozed_until: 'snoozedUntil', plan: 'plan' }, mine(b.sessions)),
     rows('session_item', { id: 'id', session_id: 'sessionId', problem_id: 'problemId', slot: 'slot', position: 'position', outcome: 'outcome', prev_knowledge: 'prevKnowledge' }, b.items),

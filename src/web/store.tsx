@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { offsetAt } from '../core/clock.ts';
 import { replay, type Memory } from '../core/replay.ts';
+import { isStuck, weakTopics } from '../core/topics.ts';
+import { patternOf, problemById } from '../shared/problems.ts';
 import type { AppState, Problem, Session, Settings, SessionItem } from '../shared/types.ts';
 import { api, ApiError } from './api.ts';
 import { disablePush } from './push.ts';
@@ -71,9 +73,17 @@ export function Provider({ initial, onSignedOut, children }: { initial: AppState
   );
 }
 
+/** Topics that need work, weakest first. */
+export const weakIn = (memory: Map<string, Memory>) => weakTopics([...memory].map(([id, m]) => ({ topic: patternOf(problemById.get(id)!), m })));
+/** The problem this one is standing in for, if there is one that keeps going badly. */
+export const helpsWith = (p: Problem, memory: Map<string, Memory>) => {
+  if (isStuck(memory.get(p.id))) return undefined;
+  const id = [...memory].find(([k, m]) => k !== p.id && isStuck(m) && patternOf(problemById.get(k)!) === patternOf(p))?.[0];
+  return id && problemById.get(id)!.name;
+};
 export function returnsLabel(m: Memory, seq: number) {
   const left = m.lastSeq + m.interval - seq;
-  return left <= 0 ? 'Ready' : left === 1 ? 'Next session' : `In ${left} sessions`;
+  return left <= 0 ? 'Ready' : isStuck(m) ? 'After a similar problem' : left === 1 ? 'Next session' : `In ${left} sessions`;
 }
 export function links(p: Problem, site: Settings['site']) {
   const nc = { label: 'NeetCode', url: p.neetcode }, lc = { label: 'LeetCode', url: p.leetcode };

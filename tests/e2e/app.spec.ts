@@ -41,7 +41,8 @@ const accessible = async (page: Page) => {
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([]);
 };
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/shots/${test.info().project.name}-${name}.png`, fullPage: true });
+const layout = () => test.info().project.name.split('-')[0];
+const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/shots/${layout()}-${name}.png`, fullPage: true });
 
 test('onboarding to a finished full session', async ({ page }) => {
   await start(page);
@@ -84,17 +85,43 @@ test('refresh keeps the session, rating and timer', async ({ page }) => {
 
 test('choose how many and how hard', async ({ page }) => {
   await onboard(page); const questions = page.getByRole('list', { name: 'Questions in this session' }).getByRole('listitem');
-  await page.getByRole('button', { name: 'Change number or difficulty' }).click();
+  await page.getByRole('button', { name: 'Change this session' }).click();
   await page.getByRole('group', { name: 'How many?' }).getByRole('button', { name: '2' }).click(); await page.getByRole('group', { name: 'How hard?' }).getByRole('button', { name: 'Medium' }).click();
   await noSideScroll(page); await accessible(page); await shot(page, '2e-plan');
   await page.getByLabel('Make this my usual session').check(); await page.getByRole('button', { name: 'Get 2 medium problems' }).click();
   await expect(questions).toHaveCount(2); await expect(questions.filter({ hasText: 'Medium' })).toHaveCount(2); await accessible(page);
   await rate(page, 'Yellow'); await page.getByRole('button', { name: 'End session here' }).click(); await expect(title(page)).toHaveText('Done for today');
-  await page.getByRole('button', { name: 'Choose number and difficulty' }).click();
+  await page.getByRole('button', { name: 'Choose number, difficulty and topics' }).click();
   await page.getByRole('group', { name: 'How many?' }).getByRole('button', { name: '1' }).click(); await page.getByRole('group', { name: 'How hard?' }).getByRole('button', { name: 'Medium' }).click(); await page.getByRole('group', { name: 'How hard?' }).getByRole('button', { name: 'Hard' }).click();
   await page.getByRole('button', { name: 'Get 1 hard problem' }).click(); await expect(questions).toHaveCount(1); await expect(questions).toContainText('Hard');
   await rate(page, 'Green'); await expect(title(page)).toHaveText('Done for today');
   await page.goto('/settings'); await expect(page.getByRole('combobox', { name: /^Problems per session/ })).toHaveValue('2');
+});
+
+test('choose topics to recall', async ({ page }) => {
+  await onboard(page); const questions = page.getByRole('list', { name: 'Questions in this session' }).getByRole('listitem'), which = page.getByRole('group', { name: 'Which topics?' });
+  await page.getByRole('button', { name: 'Change this session' }).click(); await expect(which.getByRole('button', { name: 'Pick for me' })).toHaveAttribute('aria-pressed', 'true');
+  await which.getByRole('button', { name: 'Choose topics' }).click(); await which.getByRole('button', { name: /^Show all/ }).click();
+  await which.getByRole('button', { name: 'Trees', exact: true }).click(); await which.getByRole('button', { name: 'Graphs', exact: true }).click();
+  await noSideScroll(page); await accessible(page); await shot(page, '2f-topics');
+  await page.getByRole('button', { name: 'Get 3 problems in 2 topics' }).click(); await expect(questions).toHaveCount(3); await expect(page.getByText('Only from Trees and Graphs.')).toBeVisible(); await accessible(page); await shot(page, '2g-focused');
+  await page.goto('/settings'); const usual = page.getByRole('group', { name: 'Usual topics' }); await expect(usual.getByRole('button', { name: 'Pick for me' })).toHaveAttribute('aria-pressed', 'true');
+  await usual.getByRole('button', { name: 'Choose topics' }).click(); await usual.getByRole('button', { name: /^Trees/ }).click(); await expect(usual.getByRole('button', { name: /^Trees/ })).toHaveAttribute('aria-pressed', 'true');
+  await accessible(page); await noSideScroll(page); await shot(page, '2h-usual'); await page.reload(); await expect(usual.getByRole('button', { name: /^Trees/ })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('choose: weak topics are marked, and a stuck problem sends a similar one first', async ({ page }) => {
+  const day = (n: number) => Date.now() - n * DAY, tried: [number, string, string][] = [[1, 'number-of-islands', 'red'], [1, 'clone-graph', 'red'], [2, 'number-of-islands', 'red']];
+  const sessions = [1, 2].map((n) => ({ id: `session-${n}`, seq: n, mode: 'normal', status: 'completed', createdAt: day(4 - n), lastActivityAt: day(4 - n), endedAt: day(4 - n), remindedAt: null, nudgedAt: null, snoozedUntil: null }));
+  const items = tried.map(([n, problemId], i) => ({ id: `question-${i}`, sessionId: `session-${n}`, problemId, slot: 'A', position: i, outcome: 'rated', prevKnowledge: null }));
+  const attempts = tried.map(([n, problemId, rating], i) => ({ id: `attempt-${i}`, itemId: `question-${i}`, problemId, mode: 'normal', rating, originalRating: rating, note: '', seconds: null, revealed: false, createdAt: day(4 - n) + i, editedAt: null }));
+  await start(page, { ...blank, settings: { ...settings, onboarded: true, currentTopic: '' }, sessions, items, attempts });
+  await page.getByRole('button', { name: 'Change this session' }).click(); const which = page.getByRole('group', { name: 'Which topics?' });
+  await which.getByRole('button', { name: 'Choose topics' }).click(); await which.getByRole('button', { name: 'Graphs Needs work' }).click(); await accessible(page); await shot(page, '2i-weak');
+  await page.getByRole('group', { name: 'How many?' }).getByRole('button', { name: '2' }).click(); await page.getByRole('button', { name: 'Get 2 problems in Graphs' }).click();
+  await page.getByRole('list', { name: 'Questions in this session' }).getByRole('button').nth(1).click(); // the other graph problem was waiting longer
+  await expect(page.getByText('A similar problem to try before Number of Islands comes back.')).toBeVisible(); await accessible(page); await noSideScroll(page); await shot(page, '2j-similar');
+  await page.goto('/progress'); await expect(page.getByText('0 of 2 solved last time')).toBeVisible();
 });
 
 test('coming back after a week: same session, no guilt', async ({ page }) => {
@@ -120,7 +147,7 @@ test('library, progress and settings', async ({ page }) => {
   const nav = page.getByRole('navigation', { name: 'Main' });
   await nav.getByRole('link', { name: 'Library' }).click();
   await expect(page.getByText('150 problems. Your sessions use this list.')).toBeVisible();
-  if (test.info().project.name === 'mobile') await page.getByLabel('Topic', { exact: true }).selectOption('Trees'); else await page.getByRole('button', { name: /^Trees/ }).click(); await expect(page.getByLabel('Solved before: Same Tree')).toBeChecked();
+  if (layout() === 'mobile') await page.getByLabel('Topic', { exact: true }).selectOption('Trees'); else await page.getByRole('button', { name: /^Trees/ }).click(); await expect(page.getByLabel('Solved before: Same Tree')).toBeChecked();
   await page.getByLabel('Solved before: Same Tree').click(); await expect(page.getByLabel('Solved before: Same Tree')).not.toBeChecked();
   await noSideScroll(page); await accessible(page); await shot(page, '5-library-topics');
   await page.getByLabel('Search problems').fill('aggressive cows'); await expect(page.getByText('0 problems')).toBeVisible();
@@ -129,7 +156,7 @@ test('library, progress and settings', async ({ page }) => {
   await page.getByLabel('Search problems').fill('word search'); await page.getByRole('button', { name: 'Add to next session: Word Search', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Added to next session: Word Search', exact: true })).toBeVisible();
   await noSideScroll(page); await accessible(page);
-  await page.screenshot({ path: `test-results/shots/${test.info().project.name}-5-library.png` });
+  await page.screenshot({ path: `test-results/shots/${layout()}-5-library.png` });
   await nav.getByRole('link', { name: 'Progress' }).click();
   await expect(page.getByText(/1 practised in Recall/)).toBeVisible();
   await page.getByLabel(/^Rating for/).selectOption('green');

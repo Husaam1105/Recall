@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { problemById } from '../../src/shared/problems.ts';
-import { active, call, current, onboard, rate, setNow } from './harness.ts';
+import { active, call, ctx, current, onboard, rate, setNow } from './harness.ts';
 import type { AppState } from '../../src/shared/types.ts';
 
 describe('sessions', () => {
@@ -69,9 +69,23 @@ describe('sessions', () => {
     s = await call('POST', '/session/plan', { sessionId, size: 1, difficulties: ['Hard'] });
     expect(current(s).map((i) => i.outcome)).toEqual(['rated', 'pending']); expect(level(s)[1]).toBe('Hard');
   });
+  it('chosen topics hold for swaps, are remembered if asked, and survive a backup', async () => {
+    let s = await onboard(); const sessionId = active(s)!.id, topics = (x: AppState) => new Set(current(x).map((i) => problemById.get(i.problemId)!.topic));
+    s = await call('POST', '/session/plan', { sessionId, size: 2, difficulties: [], topics: ['Trees'] }); expect(ids(s)).toHaveLength(2); expect(topics(s)).toEqual(new Set(['Trees'])); expect(s.settings.topics).toEqual([]);
+    const before = ids(s); s = await call('POST', '/session/swap', { sessionId }); expect(topics(s)).toEqual(new Set(['Trees'])); expect(ids(s)).not.toEqual(before);
+    s = await call('POST', '/session/plan', { sessionId, size: 2, difficulties: [], topics: ['Stack', 'Trees'], remember: true }); expect(s.settings.topics).toEqual(['Stack', 'Trees']);
+    for (const i of current(s)) await rate(i.id);
+    s = await call('POST', '/session/ensure', {}); expect(topics(s)).toEqual(new Set(['Stack', 'Trees']));
+    s = await call('POST', '/import', await call('GET', '/export')); expect(s.settings.topics).toEqual(['Stack', 'Trees']); expect(active(s)!.plan.topics).toEqual(['Stack', 'Trees']);
+    s = await call('PATCH', '/settings', { topics: [] }); expect(s.settings.topics).toEqual([]);
+  });
+  it('sessions made before topics existed still swap', async () => {
+    let s = await onboard(); await ctx.env.DB.prepare(`UPDATE practice_session SET plan = '{"size":3,"difficulties":[],"sets":[],"at":0}'`).run();
+    s = await call('POST', '/session/swap', { sessionId: active(s)!.id }); expect(current(s)).toHaveLength(3); expect(active(s)!.plan.topics).toEqual([]);
+  });
   it('rejects impossible plans', async () => {
     const s = await onboard(), sessionId = active(s)!.id;
-    for (const bad of [{ size: 0, difficulties: [] }, { size: 6, difficulties: [] }, { size: 2, difficulties: ['Brutal'] }]) await call('POST', '/session/plan', { sessionId, ...bad }, 400);
+    for (const bad of [{ size: 0, difficulties: [] }, { size: 6, difficulties: [] }, { size: 2, difficulties: ['Brutal'] }, { size: 2, difficulties: [], topics: ['Knitting'] }]) await call('POST', '/session/plan', { sessionId, ...bad }, 400);
     expect(await call('GET', '/state')).toEqual(s);
   });
   it('undoing the last rating reopens the session, until a newer one exists', async () => {

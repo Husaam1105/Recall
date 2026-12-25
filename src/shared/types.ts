@@ -22,8 +22,8 @@ export interface Attempt {
   createdAt: number; editedAt: number | null;
 }
 export interface SessionItem { id: string; sessionId: string; problemId: string; slot: Slot; position: number; outcome: Outcome; prevKnowledge: Knowledge | null }
-/** What was asked for (no difficulties means any), and the ids of each set of questions shown so far. */
-export interface Plan { size: number; difficulties: Difficulty[]; sets: string[][]; at: number }
+/** What was asked for (no difficulties or topics means any), and the ids of each set of questions shown so far. */
+export interface Plan { size: number; difficulties: Difficulty[]; topics: string[]; sets: string[][]; at: number }
 export interface Session {
   id: string; seq: number | null; mode: Mode; status: SessionStatus; createdAt: number; lastActivityAt: number | null;
   endedAt: number | null; remindedAt: number | null; nudgedAt: number | null; snoozedUntil: number | null; plan: Plan;
@@ -35,8 +35,8 @@ export interface Settings {
   /** Empty means revision only. */
   currentTopic: string; timezone: string; site: 'neetcode' | 'leetcode'; theme: 'system' | 'light' | 'dark';
   reminderMinutes: number; remindersPaused: boolean;
-  /** The usual session. No difficulties means any. */
-  sessionSize: number; difficulties: Difficulty[];
+  /** The usual session. No difficulties or topics means any. */
+  sessionSize: number; difficulties: Difficulty[]; topics: string[];
 }
 export interface AppState {
   account: { username: string; owner: boolean };

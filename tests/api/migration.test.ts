@@ -17,10 +17,11 @@ it('moving to accounts keeps every existing record for the owner', async () => {
   await run(readFileSync('migrations/0002_accounts.sql', 'utf8'));
   await run(readFileSync('migrations/0003_lists.sql', 'utf8'));
   await run(readFileSync('migrations/0004_plans.sql', 'utf8'));
+  await run(readFileSync('migrations/0005_topics.sql', 'utf8'));
   const s = await loadState(db, 'owner');
-  expect(s.settings).toEqual({ onboarded: true, list: 'neetcode150', currentTopic: 'Dynamic Programming', timezone: 'Asia/Kolkata', site: 'neetcode', theme: 'dark', reminderMinutes: 660, remindersPaused: false, sessionSize: 3, difficulties: [] });
+  expect(s.settings).toEqual({ onboarded: true, list: 'neetcode150', currentTopic: 'Dynamic Programming', timezone: 'Asia/Kolkata', site: 'neetcode', theme: 'dark', reminderMinutes: 660, remindersPaused: false, sessionSize: 3, difficulties: [], topics: [] });
   expect(s.sessions.map((x) => [x.id, x.seq, x.status, x.remindedAt])).toEqual([['s1', 1, 'completed', null], ['s2', 2, 'active', 4]]);
-  expect(s.sessions[1]!.plan).toEqual({ size: 0, difficulties: [], sets: [], at: 0 });
+  expect(s.sessions[1]!.plan).toEqual({ size: 0, difficulties: [], topics: [], sets: [], at: 0 });
   expect(s.items.map((x) => x.id)).toEqual(['i1', 'i2']); expect(s.devices).toBe(1);
   expect(s.attempts[0]).toMatchObject({ id: 'a1', rating: 'green', originalRating: 'red', note: 'note', seconds: 60, revealed: true, editedAt: 9 });
   expect(s.problemStates).toEqual([{ problemId: 'two-sum', knowledge: 'attempted', queuedAt: 5, paused: false }]);

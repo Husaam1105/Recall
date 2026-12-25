@@ -11,7 +11,7 @@ const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export const ORIGIN = 'https://recall.test', HOUR = 3_600_000, DAY = 24 * HOUR;
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
 export const ctx = { env: null as unknown as Env, cookie: '', allow: true, busy: '', keys: [] as string[] };
-const schema = ['0001_init', '0002_accounts', '0003_lists', '0004_plans'].map((f) => readFileSync(`migrations/${f}.sql`, 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
+const schema = ['0001_init', '0002_accounts', '0003_lists', '0004_plans', '0005_topics'].map((f) => readFileSync(`migrations/${f}.sql`, 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
 
 export const raw = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
   app.request(`${ORIGIN}/api${path}`, { method, headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: ctx.cookie, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }, ctx.env);

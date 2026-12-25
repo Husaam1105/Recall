@@ -1,17 +1,18 @@
 import { offsetAt } from '../core/clock.ts';
 import { selectSession } from '../core/select.ts';
 import { nearbySet } from '../core/sets.ts';
-import { practicePool } from '../shared/problems.ts';
+import { patternOf, practicePool } from '../shared/problems.ts';
 import type { AppState, Attempt, Difficulty, Mode, Outcome, Plan, ProblemState, Session, SessionItem, Settings } from '../shared/types.ts';
 
 type Row = Record<string, unknown>;
 const SESSION = 'id, seq, mode, status, created_at createdAt, last_activity_at lastActivityAt, ended_at endedAt, reminded_at remindedAt, nudged_at nudgedAt, snoozed_until snoozedUntil, plan';
-const SETTINGS = 'onboarded, current_topic currentTopic, list, timezone, site, theme, reminder_minutes reminderMinutes, reminders_paused remindersPaused, session_size sessionSize, difficulties';
+const SETTINGS = 'onboarded, current_topic currentTopic, list, timezone, site, theme, reminder_minutes reminderMinutes, reminders_paused remindersPaused, session_size sessionSize, difficulties, topics';
 /** Finds the latest session from first to last. The rowid settles ties within a millisecond. */
 const LATEST = 'ORDER BY created_at DESC, rowid DESC LIMIT 1';
 
-const toSettings = (r: Row) => ({ ...r, onboarded: !!r.onboarded, remindersPaused: !!r.remindersPaused, difficulties: JSON.parse(r.difficulties as string) }) as Settings;
-const toSession = (r: Row) => ({ ...r, plan: JSON.parse(r.plan as string) }) as unknown as Session;
+const toSettings = (r: Row) => ({ ...r, onboarded: !!r.onboarded, remindersPaused: !!r.remindersPaused, difficulties: JSON.parse(r.difficulties as string), topics: JSON.parse(r.topics as string) }) as Settings;
+// Sessions from before topics could be chosen have none in their plan.
+const toSession = (r: Row) => ({ ...r, plan: { topics: [], ...JSON.parse(r.plan as string) } }) as unknown as Session;
 
 export async function getSettings(db: D1Database, user: string) { return toSettings((await db.prepare(`SELECT ${SETTINGS} FROM settings WHERE user_id = ?`).bind(user).first<Row>())!); }
 export async function getActive(db: D1Database, user: string) { const r = await db.prepare(`SELECT ${SESSION} FROM practice_session WHERE user_id = ? AND status = 'active'`).bind(user).first<Row>(); return r && toSession(r); }
@@ -44,7 +45,7 @@ const isConflict = (e: unknown) => /UNIQUE constraint/i.test(String(e));
 const insertItem = (db: D1Database, id: string, sessionId: string, p: { problemId: string; slot: string }, position: number) =>
   db.prepare('INSERT INTO session_item (id, session_id, problem_id, slot, position) VALUES (?, ?, ?, ?, ?)').bind(id, sessionId, p.problemId, p.slot, position);
 
-export interface Wish { size: number; difficulties: Difficulty[] }
+export interface Wish { size: number; difficulties: Difficulty[]; topics: string[] }
 interface NewSession { wish?: Wish; byUser: boolean; now: number }
 
 /** Chooses questions the same way everywhere, so only what is asked for differs. */
@@ -59,7 +60,7 @@ export async function ensureSession(db: D1Database, user: string, o: NewSession)
   // Skipped questions, and old ones swapped away, sit out one session. The learning question stays put.
   const exclude = new Set(s.items.filter((i) => i.sessionId === last?.id && (i.outcome === 'skipped' || (i.outcome === 'returned' && i.slot !== 'C'))).map((i) => i.problemId));
   const seq = Math.max(0, ...s.sessions.map((x) => x.seq ?? 0)) + 1;
-  const wish = o.wish ?? { size: s.settings.sessionSize, difficulties: s.settings.difficulties };
+  const wish = o.wish ?? { size: s.settings.sessionSize, difficulties: s.settings.difficulties, topics: s.settings.topics };
   const picks = choose(s, seq, o.now, wish, exclude, !!o.wish);
   if (!picks.length) return 'empty';
   const id = crypto.randomUUID();
@@ -143,10 +144,11 @@ export async function changeSet(db: D1Database, user: string, sessionId: string,
   if (known !== null) { show = plan.sets[known]!; plan.at = known; }
   else if (change === 'previous') return 'ok';
   else {
-    const wish = change === 'swap' ? { size: pending.length, difficulties: plan.difficulties } : change;
-    const levels = new Map(poolOf(s).map((p) => [p.id, p.difficulty]));
+    const wish = change === 'swap' ? { size: pending.length, difficulties: plan.difficulties, topics: plan.topics } : change;
+    const pool = new Map(poolOf(s).map((p) => [p.id, p]));
+    const suits = (id: string) => { const p = pool.get(id); return !!p && (!wish.difficulties.length || wish.difficulties.includes(p.difficulty)) && (!wish.topics.length || wish.topics.includes(patternOf(p))); };
     // Asking for something else keeps the questions that already suit it.
-    const kept = change === 'swap' ? [] : pending.filter((i) => !wish.difficulties.length || wish.difficulties.includes(levels.get(i.problemId)!)).slice(0, wish.size);
+    const kept = change === 'swap' ? [] : pending.filter((i) => suits(i.problemId)).slice(0, wish.size);
     const here = new Set(items.map((i) => i.problemId)), size = wish.size - kept.length;
     if (size) added = choose(s, session.seq!, now, { ...wish, size }, here, true).filter((p) => !here.has(p.problemId)).map((p) => ({ ...p, id: crypto.randomUUID() }));
     if (!kept.length && !added.length) return 'empty';

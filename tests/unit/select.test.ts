@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { selectSession, type SelectInput } from '../../src/core/select.ts';
 import { DP, patternOf, problemById } from '../../src/shared/problems.ts';
 import type { Attempt, Rating } from '../../src/shared/types.ts';
+import { isStuck, weakTopics } from '../../src/core/topics.ts';
+import { replay } from '../../src/core/replay.ts';
 import { attempt, attempted, D, inPattern, T0, PROBLEMS } from './helpers.ts';
 
 const base = (o: Partial<SelectInput> = {}): SelectInput => ({ problems: PROBLEMS, states: attempted('Arrays & Hashing', 'Trees', 'Stack'), attempts: [], seq: 1, now: T0, offset: 330, currentTopic: DP, size: 3, difficulties: [], ...o });
@@ -115,6 +117,61 @@ describe('selectSession', () => {
   it('after a long gap picks the same number of questions as after a day', () => {
     const attempts = [attempt('two-sum', 1, 'red')];
     expect(selectSession(base({ attempts, seq: 2, now: T0 + 200 * D }))).toHaveLength(3);
+  });
+});
+
+describe('topics', () => {
+  const pats = (o: Partial<SelectInput>) => selectSession(base(o)).map((x) => pat(x.problemId));
+  it.each([1, 2, 3, 5])('only chosen topics come, shared evenly (%s problems)', (size) => {
+    for (const currentTopic of [DP, 'Trees', '']) {
+      const got = pats({ currentTopic, size, topics: ['Trees', 'Graphs'], strict: true }), n = (t: string) => got.filter((x) => x === t).length;
+      expect(got).toHaveLength(size); expect(n('Trees') + n('Graphs')).toBe(size);
+    }
+    const known = [...base().states, ...attempted('Graphs')], got = pats({ states: known, size, currentTopic: '', topics: ['Trees', 'Graphs'] });
+    expect(Math.abs(got.filter((t) => t === 'Trees').length - got.filter((t) => t === 'Graphs').length)).toBeLessThanOrEqual(1);
+  });
+  it('what you have studied comes before anything new when only revising', () => {
+    const attempts = inPattern('Trees').slice(0, 3).map((p, i) => attempt(p.id, 1, 'green', { position: i }));
+    expect(selectSession(base({ states: [], attempts, ...at(2), currentTopic: '', topics: ['Trees'] })).map((x) => x.problemId).sort()).toEqual(attempts.map((a) => a.problemId).sort());
+  });
+  it('topics and difficulty combine, and a queued problem elsewhere waits only if just asked', () => {
+    const s = selectSession(base({ topics: ['Trees'], difficulties: ['Medium'] })).map((x) => problemById.get(x.problemId)!);
+    expect(s).toHaveLength(3); expect(s.every((p) => patternOf(p) === 'Trees' && p.difficulty === 'Medium')).toBe(true);
+    const states = [...base().states, { problemId: 'n-queens', knowledge: 'never' as const, queuedAt: T0, paused: false }];
+    expect(pats({ states, topics: ['Trees'] })).toContain('Backtracking'); expect(pats({ states, topics: ['Trees'], strict: true })).not.toContain('Backtracking');
+  });
+  const rated = (...r: [string, Rating][]) => r.map(([id, rating], i) => attempt(id, 1, rating, { position: i, createdAt: T0 + D + i }));
+  const weak = (a: Attempt[]) => weakTopics([...replay(a, 330)].map(([id, m]) => ({ topic: pat(id), m })));
+  it('a topic is weak after a pattern of trouble, not one bad problem, and recovers', () => {
+    expect(weak(rated(['min-stack', 'red']))).toEqual([]);
+    expect(weak(rated(['min-stack', 'red'], ['valid-parentheses', 'red'], ['two-sum', 'green']))).toEqual(['Stack']);
+    expect(weak([...rated(['min-stack', 'red'], ['valid-parentheses', 'red']), attempt('min-stack', 2, 'green'), attempt('valid-parentheses', 2, 'yellow', { position: 1 })])).toEqual([]);
+  });
+  it('a weak topic gets every other turn, ahead of the usual rotation', () => {
+    const states = attempted('Arrays & Hashing', 'Trees', 'Stack', 'Linked List', 'Greedy');
+    const attempts = rated(['min-stack', 'red'], ['valid-parentheses', 'red'], ['two-sum', 'red'], ['contains-duplicate', 'red'], ['valid-anagram', 'red']).map((a) => ({ ...a, sessionSeq: 5 }));
+    const b = (seq: number) => pat(slot(base({ states, attempts, ...at(seq), now: T0 + 9 * D }), 'B')!);
+    expect(b(6)).toBe('Arrays & Hashing'); // place 1 already has the other weak topic
+    expect(['Stack', 'Arrays & Hashing']).not.toContain(b(7));
+  });
+  it('a problem that keeps going badly waits for a similar one, then returns', () => {
+    const reds = [attempt('number-of-islands', 1, 'red'), attempt('number-of-islands', 2, 'red')], states = attempted('Graphs'), o = { states, currentTopic: '' };
+    expect(slot(base({ ...o, attempts: reds.slice(0, 1), ...at(2) }), 'A')).toBe('number-of-islands');
+    const other = slot(base({ ...o, attempts: reds, ...at(3) }), 'A')!;
+    expect(other).not.toBe('number-of-islands'); expect(pat(other)).toBe('Graphs'); expect(problemById.get(other)!.difficulty).not.toBe('Hard');
+    expect(slot(base({ ...o, attempts: [...reds, attempt(other, 3, 'green')], ...at(4) }), 'A')).toBe('number-of-islands');
+    expect(isStuck(replay([1, 2, 3].map((s) => attempt('two-sum', s, 'yellow')), 330).get('two-sum'))).toBe(true);
+    expect(isStuck(replay([1, 2].map((s) => attempt('two-sum', s, 'yellow')), 330).get('two-sum'))).toBe(false);
+  });
+  it('if both must come in one session, the similar problem is first', () => {
+    const attempts = [attempt('clone-graph', 1, 'red'), attempt('number-of-islands', 1, 'red', { position: 1 }), attempt('number-of-islands', 2, 'red')];
+    const got = selectSession(base({ states: [], attempts, currentTopic: '', ...at(3) })).map((x) => x.problemId);
+    expect(got).toHaveLength(3); expect(got[0]).toBe('clone-graph'); expect(got[2]).toBe('number-of-islands');
+    expect(selectSession(base({ states: [], attempts, currentTopic: '', topics: ['Graphs'], ...at(3) })).map((x) => x.problemId)).not.toContain('number-of-islands');
+  });
+  it('a stuck problem still comes when its topic has nothing else', () => {
+    const problems = PROBLEMS.filter((p) => pat(p.id) !== 'Graphs' || p.id === 'number-of-islands');
+    expect(slot(base({ problems, attempts: [1, 2].map((s) => attempt('number-of-islands', s, 'red')), ...at(3) }), 'A')).toBe('number-of-islands');
   });
 });
 

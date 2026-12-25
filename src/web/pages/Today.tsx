@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { daysBetween, localDay } from '../../core/clock.ts';
 import { patternOf, problemById } from '../../shared/problems.ts';
 import { nearbySet } from '../../core/sets.ts';
+import { isStuck } from '../../core/topics.ts';
 import type { Rating, SessionItem } from '../../shared/types.ts';
 import { Hops, nextGap, Returns } from '../components/Hops.tsx';
 import { Icon } from '../components/Icon.tsx';
@@ -12,7 +13,7 @@ import { backIn, Review, useGaps } from '../components/Review.tsx';
 import { Learning, sessionFields } from '../components/Topic.tsx';
 import { Note } from '../components/Note.tsx';
 import { Clock, timerSeconds, useTimer } from '../components/Timer.tsx';
-import { dateLabel, links, returnsLabel, useStore } from '../store.tsx';
+import { dateLabel, helpsWith, links, returnsLabel, useStore } from '../store.tsx';
 
 const BREAK = 5; // days away before we say welcome back
 
@@ -69,9 +70,10 @@ function Active() {
               );
             })}
           </ol>
+          {plan.topics.length > 0 && <p className="muted small">Only from {new Intl.ListFormat('en').format(plan.topics)}.</p>}
           {short && <p className="muted small">Only {shown} {shown === 1 ? 'problem fits' : 'problems fit'} what you asked for right now.</p>}
           <footer>
-            <button disabled={busy} onClick={() => setPlanning(true)}>{answered ? 'Choose what comes next' : 'Change number or difficulty'}</button>
+            <button disabled={busy} onClick={() => setPlanning(true)}>{answered ? 'Choose what comes next' : 'Change this session'}</button>
             <div className="swap">
               {nearbySet(plan, all, -1) !== null && <button className="quiet" disabled={busy} onClick={() => change('/session/previous')}>Previous set</button>}
               <button className="quiet" disabled={busy} onClick={() => change('/session/swap')}>{nearbySet(plan, all, 1) !== null ? 'Next set' : 'Swap for others'}</button>
@@ -89,7 +91,7 @@ function Active() {
 /** Confirms the last answer above the next problem, with a way back. */
 function Saved({ item, onUndo }: { item: SessionItem; onUndo: () => void }) {
   const { memory, seq, busy, state } = useStore(), m = memory.get(item.problemId), a = state.attempts.find((x) => x.itemId === item.id);
-  return <p className="saved" role="status">{a ? <Badge rating={a.rating} /> : <span className="badge"><Icon name="skip" /></span>}<span><strong>{problemById.get(item.problemId)!.name}</strong> {a && m ? `comes back ${backIn(m.lastSeq + m.interval - seq)}` : 'was skipped'}.</span><button className="quiet" disabled={busy} onClick={onUndo}>Undo</button></p>;
+  return <p className="saved" role="status">{a ? <Badge rating={a.rating} /> : <span className="badge"><Icon name="skip" /></span>}<span><strong>{problemById.get(item.problemId)!.name}</strong> {a && m ? `comes back ${isStuck(m) ? 'after a similar problem' : backIn(m.lastSeq + m.interval - seq)}` : 'was skipped'}.</span><button className="quiet" disabled={busy} onClick={onUndo}>Undo</button></p>;
 }
 
 function Question({ item, field, place, onNext, onSaved, children }: { item: SessionItem; field: number; place: string; onNext: () => void; onSaved: () => void; children: ReactNode }) {
@@ -107,7 +109,8 @@ function Question({ item, field, place, onNext, onSaved, children }: { item: Ses
   };
   const mark = async (outcome: 'skipped' | 'not_seen') => { if (await send('PUT', `/items/${item.id}/result`, { outcome })) onSaved(); };
   const last = past.at(-1);
-  const why = last ? `Last time, on ${dateLabel(last.createdAt)}: ${ratingName(last.rating).toLowerCase()}. See what comes back to you.`
+  const helps = last ? undefined : helpsWith(p, memory);
+  const why = helps ? `A similar problem to try before ${helps} comes back.` : last ? `Last time, on ${dateLabel(last.createdAt)}: ${ratingName(last.rating).toLowerCase()}. See what comes back to you.`
     : knowledge !== 'never' ? 'You have solved this before. Try it again without notes.' : learning ? `New for you, from ${patternOf(p)}. Take all the time you need.` : 'Try it from memory first.';
   const undo = () => send('PUT', `/items/${item.id}/result`, { outcome: 'pending' });
 
@@ -209,7 +212,7 @@ function Finished() {
         <h2>So far</h2>
         <p className="so-far"><strong>{memory.size}</strong> {memory.size === 1 ? 'problem' : 'problems'} practised{own > 0 && <>, <strong>{own}</strong> solved on your own</>}.</p>
         <p className="muted">Close the tab, or keep going if you feel like it.</p>
-        {planning ? <PlanPicker onDone={() => setPlanning(false)} /> : <footer><button className={done ? '' : 'primary'} disabled={busy} onClick={() => send('POST', '/session/ensure', {})}>Prepare another session</button><button className="quiet" onClick={() => setPlanning(true)}>Choose number and difficulty</button></footer>}
+        {planning ? <PlanPicker onDone={() => setPlanning(false)} /> : <footer><button className={done ? '' : 'primary'} disabled={busy} onClick={() => send('POST', '/session/ensure', {})}>Prepare another session</button><button className="quiet" onClick={() => setPlanning(true)}>Choose number, difficulty and topics</button></footer>}
         </section>
         <Learning />
       </aside>

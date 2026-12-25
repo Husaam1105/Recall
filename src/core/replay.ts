@@ -8,7 +8,9 @@ const UNSEEN_DAYS: Record<number, number> = { 5: 30, 10: 60, 20: 120 };
 
 export interface Memory {
   /** 0 after red or yellow; 1 to 3 for consecutive greens. */
-  level: number; interval: number; lastRating: Rating; lastSeq: number; lastAt: number; count: number; greens: number;
+  level: number; interval: number;
+  /** Trouble in a row since the last green: 3 for each red, 2 for each yellow. */
+  trouble: number; lastRating: Rating; lastSeq: number; lastAt: number; count: number; greens: number;
 }
 
 export const isEligible = (m: Memory, seq: number, now: number, offset: number) =>
@@ -25,7 +27,7 @@ export function applyAttempt(prev: Memory | undefined, a: Attempt, offset: numbe
     level = Math.min(earned ? before + 1 : Math.max(before, 1), GREEN_INTERVALS.length);
   }
   return {
-    level, interval: a.rating === 'red' ? 1 : a.rating === 'yellow' ? 2 : GREEN_INTERVALS[level - 1]!,
+    level, trouble: a.rating === 'green' ? 0 : (prev?.trouble ?? 0) + (a.rating === 'red' ? 3 : 2), interval: a.rating === 'red' ? 1 : a.rating === 'yellow' ? 2 : GREEN_INTERVALS[level - 1]!,
     lastRating: a.rating, lastSeq: a.sessionSeq, lastAt: a.createdAt,
     count: (prev?.count ?? 0) + 1, greens: (prev?.greens ?? 0) + (a.rating === 'green' ? 1 : 0),
   };

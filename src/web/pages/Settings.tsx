@@ -5,7 +5,7 @@ import { LISTS, listProblems, PATTERNS } from '../../shared/problems.ts';
 import type { Settings } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { readStatuses, writeStatuses } from '../csv.ts';
-import { Levels } from '../components/PlanPicker.tsx';
+import { Levels, Topics } from '../components/PlanPicker.tsx';
 import { deviceZone } from './Gate.tsx';
 import { disablePush, enablePush, pushStatus, type PushStatus } from '../push.ts';
 import { dateLabel, useStore } from '../store.tsx';
@@ -51,6 +51,7 @@ export function SettingsPage() {
         <label className="row"><span>Current topic<small>Applies from your next session</small></span><select value={s.currentTopic} disabled={busy} onChange={(e) => set({ currentTopic: e.target.value })}><option value="">None, revision only</option>{PATTERNS.filter((t) => t === s.currentTopic || listProblems(s.list).some((p) => p.topic === t)).map((t) => <option key={t}>{t}</option>)}</select></label>
         <label className="row"><span>Problems per session<small>You can change any single session from Today</small></span><select value={s.sessionSize} disabled={busy} onChange={(e) => set({ sessionSize: Number(e.target.value) })}>{[1, 2, 3, 4, 5].map((n) => <option key={n}>{n}</option>)}</select></label>
         <div className="row wraps"><span>Usual difficulty</span><Levels label="Usual difficulty" value={s.difficulties} disabled={busy} onChange={(difficulties) => set({ difficulties })} /></div>
+        <div className="row wraps"><span>Usual topics</span><Topics label="Usual topics" value={s.topics} disabled={busy} onChange={(topics) => set({ topics })} /></div>
         <label className="row"><span>Open problems on</span><select value={s.site} disabled={busy} onChange={(e) => set({ site: e.target.value as Settings['site'] })}><option value="neetcode">NeetCode</option><option value="leetcode">LeetCode</option></select></label>
         <label className="row"><span>Theme</span><select value={s.theme} disabled={busy} onChange={(e) => set({ theme: e.target.value as Settings['theme'] })}><option value="system">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
       </section>

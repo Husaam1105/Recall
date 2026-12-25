@@ -59,6 +59,8 @@ These are "eligible after" intervals, not deadlines. With a few questions a sess
 
 **You choose the size (1 to 5) and the difficulty**, for one session or as your usual. Only problems of that difficulty are picked, so a due problem of another difficulty waits. Problems you add from the library come whatever their difficulty, except in a session whose difficulty you have just chosen.
 
+**You can choose topics too**, for one session or as your usual. Then only those topics come, shared evenly. In revision-only mode, everything you know from them comes before anything new. Otherwise Recall picks, as described below.
+
 **A session of three has three places:**
 
 1. **Needs work.** Anything you queued, then eligible red, yellow and green problems, longest unseen first.
@@ -68,6 +70,10 @@ These are "eligible after" intervals, not deadlines. With a few questions a sess
 A session of one takes these places in turn, so revision and learning both keep moving. Two is the current topic plus places 1 and 2 in turn. Four and five add more of places 2 and 3. If nothing suits a place, it goes to more revision, then more of your topic, then the topics after it.
 
 Place 2 is reserved on purpose. In simulation, always putting red and due problems first left about 55 of 60 old problems untouched after 50 sessions. With the reserved place, more than 50 were revisited.
+
+**Weak topics get extra turns.** A topic is weak when its 8 most recently rated problems went badly enough: reds count 1, yellows half, divided by the number of problems plus 2, and 0.3 or more is weak. It takes at least two rated problems. Every other time place 2 comes up, it goes to the weakest topic not already in the session. The other times it rotates as usual, so nothing is neglected.
+
+**A stuck problem is not just repeated.** After two reds or three yellows in a row (or a mix that adds up to about the same), another problem from its topic comes first: no harder if possible, then one you have solved before, then an easier one. It can be new to you, even in revision-only mode. The stuck problem then returns. If the topic has nothing else, it comes back as normal.
 
 **Two rules use dates.** Neither creates work:
 

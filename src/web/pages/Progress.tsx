@@ -5,9 +5,7 @@ import { PATTERNS, patternOf, practicePool, problemById } from '../../shared/pro
 import { Badge, EditRating, ratingName } from '../components/Rating.tsx';
 import { Drawing, Learning, topicField } from '../components/Topic.tsx';
 import { Note } from '../components/Note.tsx';
-import { dateLabel, returnsLabel, useStore } from '../store.tsx';
-
-const MIN_SAMPLE = 3; // fewer rated problems than this says nothing about a pattern
+import { dateLabel, returnsLabel, useStore, weakIn } from '../store.tsx';
 
 export function Progress() {
   const { state, memory, seq } = useStore();
@@ -23,7 +21,7 @@ export function Progress() {
   const rated = memory.size, independent = [...memory.values()].filter((m) => m.greens > 0).length;
   const recent = (days: number) => state.sessions.filter((s) => s.status === 'completed' && s.endedAt! >= Date.now() - days * DAY).length;
   const covered = topics.reduce((n, t) => n + t.rated + t.unrated, 0);
-  const weak = topics.filter((t) => t.rated >= MIN_SAMPLE && t.yellow + t.red > 0).sort((a, b) => a.green / a.rated - b.green / b.rated || b.rated - a.rated).slice(0, 3);
+  const weak = weakIn(memory).flatMap((name) => topics.find((t) => t.name === name) ?? []).slice(0, 3);
   const started = topics.filter((t) => t.rated + t.unrated > 0), ahead = topics.filter((t) => !started.includes(t));
   const history = [...state.attempts].sort(compareAttempts).reverse();
 
@@ -61,7 +59,7 @@ export function Progress() {
             {ready > 0 && <div><dt>Ready to revise</dt><dd>{ready}</dd></div>}
           </dl></>}
           <h2>Worth another look</h2>
-          {weak.length ? <ul className="plain">{weak.map((t) => <li key={t.name}><strong>{t.name}</strong> <span className="muted">{t.green} of {t.rated} solved last time</span></li>)}</ul> : <p className="muted">Nothing stands out yet. This fills in after {MIN_SAMPLE} rated problems in a topic.</p>}
+          {weak.length ? <ul className="plain">{weak.map((t) => <li key={t.name}><strong>{t.name}</strong> <span className="muted">{t.green} of {t.rated} solved last time</span></li>)}</ul> : <p className="muted">Nothing stands out. Topics you keep finding hard show up here, and get extra turns in your sessions.</p>}
           </section>
         </aside>
       </div>

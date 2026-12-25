@@ -220,6 +220,9 @@ h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .planner-end { display: grid; gap: 0.375rem; } .swap { display: flex; gap: 0.375rem; } .swap button { flex: 1; padding: 0 0.5rem; }
 .row.wraps { flex-wrap: wrap; } .side .planner .choices button:not([aria-pressed='true']) { background: var(--raise); }
 
+.topic-choice { display: grid; gap: 0.625rem; } .topic-choice p { margin: 0; } .topic-choice > .quiet { justify-self: start; } .row .topic-choice { flex: 1 1 100%; }
+.planner .topic-list button, .topic-list button { flex: 0 1 auto; padding: 0.25rem 0.75rem; } .topic-list button { display: inline-flex; align-items: center; gap: 0.5rem; text-align: left; } .topic-list small { font-size: 0.8125rem; font-weight: 400; text-decoration: underline; text-underline-offset: 0.2em; }
+
 /* Looking back at a problem */
 .stage .done { background: rgb(255 255 255 / 0.72); color: var(--on); min-height: 52px; padding: 0 1.5rem; border-radius: 14px; } .stage .done:hover:not(:disabled) { background: #ffffff; }
 .stage .timer .quiet { color: inherit; } .stage .timer .quiet:hover:not(:disabled) { background: rgb(255 255 255 / 0.5); }

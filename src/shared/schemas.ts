@@ -14,6 +14,7 @@ const mode = z.enum(['normal', 'low']);
 const note = z.string().max(4000);
 const size = z.number().int().min(1).max(5);
 const difficulties = z.array(z.enum(['Easy', 'Medium', 'Hard'])).max(3).transform((d) => { const all = [...new Set(d)]; return all.length === 3 ? [] : all; });
+const topics = z.array(z.string().refine((s) => PATTERNS.includes(s), 'Unknown topic')).max(PATTERNS.length).transform((t) => { const all = PATTERNS.filter((x) => t.includes(x)); return all.length === PATTERNS.length ? [] : all; });
 
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,24}$/, 'Use 3 to 24 letters, numbers or underscores');
 const password = z.string().min(10, 'Use at least 10 characters').max(200);
@@ -23,7 +24,7 @@ export const passwordBody = z.object({ current: z.string().max(200), next: passw
 export const usernameBody = z.object({ username });
 export const deleteBody = z.object({ password: z.string().max(200) });
 export const sessionBody = z.object({ sessionId: id });
-export const planBody = z.object({ sessionId: id.optional(), size, difficulties, remember: z.boolean().default(false) });
+export const planBody = z.object({ sessionId: id.optional(), size, difficulties, topics: topics.default([]), remember: z.boolean().default(false) });
 export const resultBody = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('rated'), attemptId: id, rating, note: note.default(''), seconds: z.number().int().min(0).max(86400).nullable().default(null), revealed: z.boolean().default(false) }),
   z.object({ outcome: z.enum(['pending', 'skipped', 'not_seen']) }),
@@ -31,7 +32,7 @@ export const resultBody = z.discriminatedUnion('outcome', [
 export const attemptPatch = z.object({ rating: rating.optional(), note: note.optional() }).refine((v) => v.rating || v.note !== undefined, 'Nothing to change');
 export const settingsPatch = z.object({
   currentTopic: topic, list, timezone, site: z.enum(['neetcode', 'leetcode']), theme: z.enum(['system', 'light', 'dark']),
-  reminderMinutes: z.number().int().min(0).max(1439), remindersPaused: z.boolean(), sessionSize: size, difficulties,
+  reminderMinutes: z.number().int().min(0).max(1439), remindersPaused: z.boolean(), sessionSize: size, difficulties, topics,
 }).partial();
 export const problemPatch = z.object({ knowledge: knowledge.optional(), queued: z.boolean().optional(), paused: z.boolean().optional() });
 const states = z.array(z.object({ problemId, knowledge })).max(PROBLEMS.length);
@@ -47,10 +48,10 @@ export const snoozeBody = z.object({ by: z.enum(['3h', '1d', '3d', '7d']), sessi
 
 export const backup = z.object({
   app: z.literal('recall'), version: z.literal(1), exportedAt: time,
-  settings: settingsPatch.required().extend({ onboarded: z.boolean(), timezone: timezone.default('Asia/Kolkata'), list: list.default('neetcode150'), sessionSize: size.default(3), difficulties: difficulties.default([]) }),
+  settings: settingsPatch.required().extend({ onboarded: z.boolean(), timezone: timezone.default('Asia/Kolkata'), list: list.default('neetcode150'), sessionSize: size.default(3), difficulties: difficulties.default([]), topics: topics.default([]) }),
   problemStates: z.array(z.object({ problemId, knowledge, queuedAt: maybeTime, paused: z.boolean().default(false) })).max(PROBLEMS.length),
   sessions: z.array(z.object({ id, seq: z.number().int().min(1).nullable(), mode, status: z.enum(['active', 'completed', 'closed']), createdAt: time, lastActivityAt: maybeTime, endedAt: maybeTime, remindedAt: maybeTime, nudgedAt: maybeTime, snoozedUntil: maybeTime,
-    plan: z.object({ size: z.number().int().min(0).max(5), difficulties, sets: z.array(z.array(id).max(100)).max(5000), at: z.number().int().min(0).max(5000) }).default({ size: 0, difficulties: [], sets: [], at: 0 }) })).max(20000),
+    plan: z.object({ size: z.number().int().min(0).max(5), difficulties, topics: topics.default([]), sets: z.array(z.array(id).max(100)).max(5000), at: z.number().int().min(0).max(5000) }).default({ size: 0, difficulties: [], topics: [], sets: [], at: 0 }) })).max(20000),
   items: z.array(z.object({ id, sessionId: id, problemId, slot: z.enum(['A', 'B', 'C']), position: z.number().int().min(0).max(99999), outcome: z.enum(['pending', 'rated', 'skipped', 'not_seen', 'released', 'returned']), prevKnowledge: knowledge.nullable() })).max(60000),
   attempts: z.array(z.object({ id, itemId: id, problemId, mode, rating, originalRating: rating, note, seconds: z.number().int().nullable(), revealed: z.boolean(), createdAt: time, editedAt: maybeTime })).max(60000),
 }).superRefine((b, ctx) => {
