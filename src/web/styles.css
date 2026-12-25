@@ -84,7 +84,7 @@ main.today { padding-block: 0.75rem 2rem; }
 /* The main panel leads the page in both themes */
 .stage.field { --mark: var(--on); --hill: #ffffff; }
 .stage.field :focus-visible { outline-color: currentColor; }
-figure { margin: 0; } figcaption { color: var(--on-soft); margin-top: 1rem; }
+figure { margin: 0; }
 
 /* A rating is always an icon and a colour together */
 .badge { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--raise); color: var(--soft); font-weight: 600; font-size: 0.9375rem; }
@@ -104,12 +104,12 @@ figure { margin: 0; } figcaption { color: var(--on-soft); margin-top: 1rem; }
 .question { padding: 0; display: flex; flex-direction: column; min-height: clamp(32rem, calc(100dvh - 9.5rem), 39rem); }
 .stage { border-radius: 20px; padding: 2.25rem 2.5rem 2.5rem; }
 .question .stage { flex: 1; display: flex; flex-direction: column; }
-.meta { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; color: var(--on-soft); font-weight: 500; margin-bottom: auto; padding-bottom: 1.25rem; }
-.stage figure { width: 100%; margin-bottom: auto; padding-bottom: 1.5rem; } .hops { display: block; width: 100%; height: auto; max-height: 11rem; overflow: visible; font-size: 15px; }
-.hop path { stroke: var(--mark); stroke-width: 2; stroke-linecap: round; fill: rgb(255 255 255 / 0.38); stroke-opacity: 0.3; } .hop circle { fill: var(--on-soft); } .hops text { fill: var(--on-soft); } .hops .now, .here { fill: var(--mark); } .now { font-weight: 650; }
-.hop.next path { stroke-opacity: 1; fill: rgb(255 255 255 / 0.8); } .hop.done path { stroke-opacity: 1; stroke-width: 2.5; fill: rgb(255 255 255 / 0.8); stroke-dasharray: 1; animation: draw 0.7s var(--ease); }
-.hop.green :is(path, circle) { fill: var(--green-bg); } .hop.yellow :is(path, circle) { fill: var(--yellow-bg); } .hop.red :is(path, circle) { fill: var(--red-bg); } .hop:is(.green, .yellow, .red) path { stroke: #1c1c1c; } .hop:is(.green, .yellow, .red) circle { stroke: #1c1c1c; stroke-width: 2.5; }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.meta { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; color: var(--on-soft); font-weight: 500; padding-bottom: 1.25rem; }
+.hops { display: block; width: 100%; height: auto; max-height: 11rem; overflow: visible; font-size: 15px; }
+.hops path { stroke: var(--mark); stroke-width: 2; fill: rgb(255 255 255 / 0.6); } .hops circle, .hops text { fill: var(--mark); }
+.comeback { margin-top: auto; padding-top: 2.25rem; } .comeback figcaption { margin: 0 0 0.875rem; color: inherit; font-weight: 600; font-size: 1.0625rem; } .comeback p { color: var(--on-soft); margin-top: 0.875rem; }
+.comeback ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto fit-content(16rem) auto 1fr; gap: 0.625rem 0.875rem; } .comeback li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; } .comeback strong { font-weight: 600; }
+.wait { display: flex; gap: 0.3125rem; margin-left: 0.75rem; } .wait i { width: 10px; height: 10px; border-radius: 50%; background: rgb(255 255 255 / 0.85); } .wait i:last-child { background: var(--mark); }
 .question h1 { font-size: clamp(2.5rem, 4.6vw, 4.25rem); line-height: 1.03; letter-spacing: -0.038em; font-weight: 680; }
 .stage .why { color: var(--on-soft); font-size: 1.1875rem; margin-top: 1rem; max-width: 38rem; }
 .stage .open { margin-top: 1.75rem; }
@@ -128,7 +128,6 @@ figure { margin: 0; } figcaption { color: var(--on-soft); margin-top: 1rem; }
 .rate.green:hover { border-color: var(--green); } .rate.yellow:hover { border-color: var(--yellow); } .rate.red:hover { border-color: var(--red); }
 .question .hint { margin: 1.25rem 1.75rem 0; }
 .extras { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding: 0.875rem 1.125rem; } .extras .menu { margin-left: auto; } .extras .menu > div { top: auto; bottom: calc(100% + 0.25rem); }
-.outcome { display: flex; align-items: center; gap: 0.875rem; margin-top: 1.25rem; font-size: 1.0625rem; } .outcome > span:last-child { display: grid; line-height: 1.4; } .outcome .badge { width: 48px; height: 48px; } .outcome .badge .icon { width: 24px; height: 24px; }
 .result { padding: 1.5rem 1.75rem 1.75rem; display: grid; gap: 1.25rem; }
 .note { display: grid; gap: 0.5rem; } .note label { font-weight: 550; } .note span:empty { display: none; }
 
@@ -146,7 +145,7 @@ figure { margin: 0; } figcaption { color: var(--on-soft); margin-top: 1rem; }
 
 /* After a session */
 .finished { padding: 0; } .finished h1 { font-size: clamp(2.25rem, 4.2vw, 3.5rem); letter-spacing: -0.035em; line-height: 1.05; }
-.finished .stage { min-height: clamp(15rem, calc(100dvh - 26rem), 24rem); display: flex; flex-direction: column; justify-content: flex-end; }
+.finished .stage { min-height: 13rem; display: flex; flex-direction: column; justify-content: flex-end; }
 .results { padding: 0.5rem 1.75rem 0.75rem; } .results li { display: grid; grid-template-columns: auto 1fr auto; grid-auto-flow: dense; align-items: center; gap: 0.5rem 1rem; padding: 0.875rem 0; min-height: 76px; } .results li + li { border-top: 1px solid var(--line); }
 .results li > div { display: grid; } .results li > .menu { grid-column: 3; grid-row: 1; } .results li > :is(.note, .note-text, .edit-rating) { grid-column: 2 / -1; }
 .so-far { font-size: 1.125rem; }
@@ -226,7 +225,7 @@ h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 /* Looking back at a problem */
 .stage .done { background: rgb(255 255 255 / 0.72); color: var(--on); min-height: 52px; padding: 0 1.5rem; border-radius: 14px; } .stage .done:hover:not(:disabled) { background: #ffffff; }
 .stage .timer .quiet { color: inherit; } .stage .timer .quiet:hover:not(:disabled) { background: rgb(255 255 255 / 0.5); }
-.is-reviewing .stage { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 20rem); align-items: end; gap: 0.25rem 2rem; padding-block: 1.5rem 1.625rem; } .is-reviewing .stage .meta { padding: 0; grid-column: 1; } .is-reviewing .stage h1 { grid-column: 1; } .is-reviewing .stage figure { grid-column: 2; grid-row: 1 / 3; padding: 0; margin: 0; } .is-reviewing .hops text { display: none; } .is-reviewing h1 { font-size: 2.25rem; letter-spacing: -0.028em; }
+.is-reviewing .stage { flex: none; display: grid; gap: 0.25rem; padding-block: 1.5rem 1.625rem; } .is-reviewing .stage .meta { padding: 0; } .is-reviewing h1 { font-size: 2.25rem; letter-spacing: -0.028em; }
 .review { padding: 1.5rem 1.75rem 1.75rem; display: grid; gap: 1.25rem; animation: rise 0.22s var(--ease); } .review h2 { font-size: 1.5rem; outline: none; } .review .ratings { margin: 0; } .snags { display: grid; gap: 0.625rem; }
 .rate { cursor: pointer; border: 2px solid transparent; transition: opacity 0.18s, border-color 0.18s; } .rate b { display: block; margin-top: 0.5rem; font-weight: 600; }
 .ratings .rate.rate:has(:checked) { border-color: transparent; outline: 2.5px solid var(--ink); outline-offset: 2px; } .rate input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .rate:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px; }
@@ -243,11 +242,11 @@ h3 { margin: 0; font-size: 1rem; font-weight: 600; }
   .top nav a { flex-direction: column; gap: 0.125rem; font-size: 0.8125rem; padding: 0.25rem 0.875rem; } .top nav a[aria-current] { background: none; color: var(--ink); }
   main, main.today { padding-block: 0.5rem 7rem; } .setup { padding-block: 2rem; }
   h1 { font-size: 1.875rem; } .panel { padding: 1.25rem; } .question { padding: 0; }
-  .stage { padding: 1.5rem; } .stage .open { display: grid; } .is-reviewing .stage { grid-template-columns: 1fr; padding: 1.25rem 1.5rem; } .is-reviewing .stage figure { display: none; } .stage .why { font-size: 1.0625rem; }
+  .stage { padding: 1.5rem; } .stage .open { display: grid; } .is-reviewing .stage { padding: 1.25rem 1.5rem; } .stage .why { font-size: 1.0625rem; }
   .book { padding: 0; } .headline { grid-template-columns: 1fr; } .beads { justify-content: flex-start; }
   .book > header { padding: 1.25rem; } .book > header .drawing { width: 88px; height: 66px; } .book h2 { font-size: 1.375rem; } .book .library { padding: 0.5rem 1.25rem 1rem; } .headline { min-height: 10rem; } .tiles { gap: 1.25rem 1rem; } .tiles .bar-head { display: grid; gap: 0; } .swatch { padding: 0.75rem; }
   .book .columns { padding: 1rem 1.25rem 0; } .meta { padding-bottom: 0.75rem; }
-  .hops { font-size: 26px; } .hops text { translate: 0 12px; } .unit { display: none; } figcaption { margin-top: 1rem; } .question { border-radius: 20px; } .finished { padding: 0; } .finished .stage { min-height: 11rem; } .results { padding: 0.25rem 1.25rem; }
+  .hops { font-size: 26px; } .hops text { translate: 0 12px; } .comeback { padding-top: 1.75rem; } .comeback ul { grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.5rem 0.75rem; } .wait { display: none; } .comeback .badge { width: 30px; height: 30px; } .question { border-radius: 20px; } .finished { padding: 0; } .finished .stage { min-height: 11rem; } .results { padding: 0.25rem 1.25rem; }
   .review { padding: 1.25rem; } .ratings, .paths { grid-template-columns: 1fr; gap: 0.625rem; }
   .extras { padding: 0.625rem 0.5rem; } .extras button { padding: 0 0.75rem; } .question .hint { margin-inline: 1.25rem; } .result { padding: 1.25rem; }
   .filters { grid-template-columns: 1fr auto; margin-top: 1rem; } .filters-toggle { display: inline-flex; } .filters select { display: none; grid-column: 1 / -1; } .filters.expanded select { display: block; }

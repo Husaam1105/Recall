@@ -4,7 +4,7 @@ import { patternOf, problemById } from '../../shared/problems.ts';
 import { nearbySet } from '../../core/sets.ts';
 import { isStuck } from '../../core/topics.ts';
 import type { Rating, SessionItem } from '../../shared/types.ts';
-import { Hops, nextGap, Returns } from '../components/Hops.tsx';
+import { Comeback } from '../components/Comeback.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { Menu } from '../components/Menu.tsx';
 import { PlanPicker } from '../components/PlanPicker.tsx';
@@ -15,6 +15,8 @@ import { Note } from '../components/Note.tsx';
 import { Clock, timerSeconds, useTimer } from '../components/Timer.tsx';
 import { dateLabel, helpsWith, links, returnsLabel, useStore } from '../store.tsx';
 
+/** The ratings, as they read before the problem has been tried. */
+const IF: Record<Rating, string> = { green: 'If you solve it', yellow: 'If you need help', red: 'If you get stuck' };
 const BREAK = 5; // days away before we say welcome back
 
 export function Today() {
@@ -101,6 +103,7 @@ function Question({ item, field, place, onNext, onSaved, children }: { item: Ses
   const past = state.attempts.filter((a) => a.problemId === p.id && a.itemId !== item.id);
   const lastNote = past.filter((a) => a.note).at(-1)?.note;
   const [revealed, setRevealed] = useState(false), timer = useTimer(item.id), [open, setOpen] = useState(false), [rating, setRating] = useState<Rating | null>(null), gaps = useGaps(item);
+  const best = gaps.find((g) => g.rating === 'green')!.gap, longer = best < 10 ? '10, then 20' : best < 20 ? '20' : '';
   const reviewing = open && item.outcome === 'pending';
   const learning = item.slot === 'C', knowledge = state.problemStates.find((s) => s.problemId === p.id)?.knowledge ?? 'never';
 
@@ -119,9 +122,6 @@ function Question({ item, field, place, onNext, onSaved, children }: { item: Ses
       {!reviewing && children}
       <div className={`stage field f${field}`}>
       <div className="meta"><span>{place}</span><span>{p.difficulty}</span>{learning && <span>Learning {patternOf(p)}</span>}{p.premium && <span>{p.neetcode ? 'Needs Premium on LeetCode' : 'Needs LeetCode Premium'}</span>}</div>
-      {item.outcome === 'pending' && !reviewing && <figure><Hops interval={memory.get(p.id)?.interval ?? 0} /><figcaption>Solve it on your own and you may not see it for {nextGap(memory.get(p.id)?.interval ?? 0)} sessions.</figcaption></figure>}
-      {reviewing && <figure><Returns key={rating} items={rating ? gaps.filter((g) => g.rating === rating) : gaps} /></figure>}
-      {attempt && <figure><Returns items={[{ gap: Math.max(1, memory.get(p.id)!.lastSeq + memory.get(p.id)!.interval - seq), rating: attempt.rating }]} /></figure>}
       <h1>{p.name}</h1>
       {item.outcome === 'pending' ? !reviewing && (
         <>
@@ -133,8 +133,9 @@ function Question({ item, field, place, onNext, onSaved, children }: { item: Ses
             <button className="done" onClick={() => setOpen(true)}>I'm done</button>
           </div>
         </>
-      ) : attempt ? <p className="outcome"><Badge rating={attempt.rating} /><span><strong>{ratingName(attempt.rating)}</strong><span>Comes back: {returnsLabel(memory.get(p.id)!, seq).toLowerCase()}</span></span></p>
-        : <p className="why">{item.outcome === 'not_seen' ? `Moved back to new ${patternOf(p)} problems.` : state.problemStates.find((s) => s.problemId === p.id)?.paused ? 'Paused. You can bring it back from the library.' : 'Skipped. It stays in the pool.'}</p>}
+      ) : !attempt && <p className="why">{item.outcome === 'not_seen' ? `Moved back to new ${patternOf(p)} problems.` : state.problemStates.find((s) => s.problemId === p.id)?.paused ? 'Paused. You can bring it back from the library.' : 'Skipped. It stays in the pool.'}</p>}
+      {item.outcome === 'pending' && !reviewing && <Comeback title="When you will see this again" rows={gaps.map((g) => ({ ...g, name: IF[g.rating] }))}>{longer && `Keep solving it and the wait grows to ${longer} sessions.`}</Comeback>}
+      {attempt && <Comeback title="When you will see this again" rows={[{ rating: attempt.rating, name: ratingName(attempt.rating), gap: Math.max(1, memory.get(p.id)!.lastSeq + memory.get(p.id)!.interval - seq), when: returnsLabel(memory.get(p.id)!, seq).toLowerCase() }]} />}
       </div>
 
       {item.outcome === 'pending' ? (
@@ -179,14 +180,14 @@ function Finished() {
   const before = Math.max(0, ...state.attempts.filter((a) => !mine.has(a.itemId)).map((a) => a.createdAt));
   const [noting, setNoting] = useState('');
   const back = done && before > 0 && daysBetween(before, session!.endedAt!, offset) >= BREAK;
-  const landed = items.filter((i) => i.outcome === 'rated').map((i) => { const m = memory.get(i.problemId)!; return { name: problemById.get(i.problemId)!.name, gap: Math.max(1, m.lastSeq + m.interval - seq), rating: m.lastRating }; });
+  const landed = items.filter((i) => i.outcome === 'rated').map((i) => { const m = memory.get(i.problemId)!; return { name: problemById.get(i.problemId)!.name, gap: Math.max(1, m.lastSeq + m.interval - seq) }; });
   const amount = landed.length === 1 ? 'One problem' : `${['', '', 'Two', 'Three', 'Four', 'Five'][landed.length] ?? landed.length} problems`;
   const best = landed.filter((l) => l.gap >= 5).sort((a, b) => b.gap - a.gap)[0], [changing, setChanging] = useState(''), [planning, setPlanning] = useState(false);
   const own = [...memory.values()].filter((m) => m.greens > 0).length;
   return (
     <div className="desk">
       <section className="panel finished">
-        <div className={`stage field f${sessionFields(state.settings.currentTopic)[3]}`}>{landed.length > 0 && <figure><Returns items={landed} /></figure>}<h1>{!done ? 'Nothing recorded, and that is fine' : back ? 'You are back, and that is one session done' : 'Done for today'}</h1>
+        <div className={`stage field f${sessionFields(state.settings.currentTopic)[3]}`}><h1>{!done ? 'Nothing recorded, and that is fine' : back ? 'You are back, and that is one session done' : 'Done for today'}</h1>
         <p className="why">{done ? `${amount} practised, and you can stop here. ${best ? `${best.name} is off your plate for ${best.gap} sessions.` : 'Your next session will be here when you return.'}` : 'Every question went back to the pool.'}</p></div>
         <ul className="results">
           {items.filter((i) => i.outcome !== 'released' && i.outcome !== 'returned').map((i) => {
@@ -194,7 +195,7 @@ function Finished() {
             return (
               <li key={i.id}>
                 {a ? <Badge rating={a.rating} /> : <span className="badge"><Icon name="skip" /></span>}
-                <div><strong>{p.name}</strong><span className="muted small">{a ? `Comes back: ${returnsLabel(memory.get(p.id)!, seq).toLowerCase()}` : i.outcome === 'not_seen' ? 'Not seen before' : 'Skipped'}</span></div>
+                <div><strong>{p.name}</strong><span className="muted small">{a ? `${ratingName(a.rating)}. Comes back ${returnsLabel(memory.get(p.id)!, seq).toLowerCase()}.` : i.outcome === 'not_seen' ? 'Not seen before' : 'Skipped'}</span></div>
                 {a && changing === a.id && <EditRating attemptId={a.id} rating={a.rating} name={p.name} />}
                 <Menu label={`More options for ${p.name}`}>
                   {a && <button onClick={() => setChanging(a.id)}>Change rating</button>}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { applyAttempt } from '../../core/replay.ts';
+import { isStuck } from '../../core/topics.ts';
 import type { Attempt, Problem, Rating, SessionItem } from '../../shared/types.ts';
 import { useStore } from '../store.tsx';
 import { Icon } from './Icon.tsx';
@@ -8,16 +9,16 @@ import { RATINGS } from './Rating.tsx';
 const SNAGS = ['Spotting the pattern', 'Turning the idea into code', 'Edge cases', 'Time or space complexity'];
 export const backIn = (gap: number) => (gap <= 1 ? 'next session' : `in ${gap} sessions`);
 
-/** How many sessions each answer would keep this problem away, by the same rules the server uses. */
+/** How many sessions each answer would keep this problem away, by the same rules the server uses, and that in words. */
 export function useGaps(item: SessionItem) {
   const { memory, session, offset } = useStore();
-  const gap = (rating: Rating) => applyAttempt(memory.get(item.problemId), { problemId: item.problemId, rating, mode: session!.mode, sessionSeq: session!.seq, createdAt: Date.now() } as Attempt, offset).interval;
-  return RATINGS.map((r) => ({ rating: r.value, gap: gap(r.value) }));
+  const after = (rating: Rating) => applyAttempt(memory.get(item.problemId), { problemId: item.problemId, rating, mode: session!.mode, sessionSeq: session!.seq, createdAt: Date.now() } as Attempt, offset);
+  return RATINGS.map((r) => { const m = after(r.value); return { rating: r.value, name: r.name, gap: m.interval, when: isStuck(m) ? 'after a similar problem' : backIn(m.interval) }; });
 }
 
 /** One short look back: how it went, what got in the way, and a note. Nothing is saved until Save. */
 export function Review({ problem, gaps, rating, onRating, onSave, onBack }: {
-  problem: Problem; gaps: { rating: Rating; gap: number }[]; rating: Rating | null; onRating: (r: Rating) => void; onSave: (note: string) => void; onBack: () => void;
+  problem: Problem; gaps: { rating: Rating; when: string }[]; rating: Rating | null; onRating: (r: Rating) => void; onSave: (note: string) => void; onBack: () => void;
 }) {
   const { busy } = useStore(), [snags, setSnags] = useState<string[]>([]), [note, setNote] = useState(''), heading = useRef<HTMLHeadingElement>(null);
   const choose = useRef(onRating); choose.current = onRating;
@@ -40,7 +41,7 @@ export function Review({ problem, gaps, rating, onRating, onSave, onBack }: {
         {RATINGS.map((r, n) => (
           <label key={r.value} className={`rate ${r.value}`}>
             <input type="radio" name="rating" aria-label={r.name} aria-describedby={`means-${r.value}`} checked={rating === r.value} onChange={() => onRating(r.value)} />
-            <Icon name={r.value} /><strong>{r.name}</strong><span id={`means-${r.value}`}>{r.meaning}<b>Back {backIn(gaps[n]!.gap)}</b></span>
+            <Icon name={r.value} /><strong>{r.name}</strong><span id={`means-${r.value}`}>{r.meaning}<b>Back {gaps[n]!.when}</b></span>
           </label>
         ))}
       </div>
