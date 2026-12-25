@@ -36,6 +36,13 @@ describe('sign-up and sign-in', () => {
     await status('POST', '/login', { username: 'asha', password: 'nope' }); expect(ctx.keys).toEqual(['local', 'name asha']);
     await status('POST', '/account/password', { current: 'nope', next: 'another long one' }); expect(ctx.keys.at(-1)).toBe('password:owner');
   });
+  it('slows down one busy person without touching anyone else, and guards imports more tightly', async () => {
+    const asha = await signUp('asha'); ctx.busy = 'owner';
+    for (const [method, path] of [['GET', '/state'], ['GET', '/export'], ['PATCH', '/settings'], ['POST', '/session/swap'], ['POST', '/import']] as const) expect(await status(method, path, method === 'GET' ? undefined : {})).toBe(429);
+    expect(await as(asha, () => status('GET', '/state'))).toBe(200);
+    ctx.busy = ''; expect(await status('GET', '/state')).toBe(200);
+    ctx.allow = false; expect(await status('POST', '/import', {})).toBe(429); expect(ctx.keys.at(-1)).toBe('import:owner'); expect(await status('GET', '/state')).toBe(200);
+  });
   it('keeps only the five newest devices', async () => {
     for (let i = 0; i < 7; i++) await call('POST', '/push/subscribe', { endpoint: `https://fcm.googleapis.com/fcm/send/d${i}`, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } });
     const { results } = await ctx.env.DB.prepare('SELECT endpoint FROM push_subscription ORDER BY rowid').all<{ endpoint: string }>();

@@ -10,7 +10,7 @@ import { DP, listProblems } from '../../src/shared/problems.ts';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export const ORIGIN = 'https://recall.test', HOUR = 3_600_000, DAY = 24 * HOUR;
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
-export const ctx = { env: null as unknown as Env, cookie: '', allow: true, keys: [] as string[] };
+export const ctx = { env: null as unknown as Env, cookie: '', allow: true, busy: '', keys: [] as string[] };
 const schema = ['0001_init', '0002_accounts', '0003_lists', '0004_plans'].map((f) => readFileSync(`migrations/${f}.sql`, 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
 
 export const raw = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
@@ -37,13 +37,13 @@ export const subscribe = () => call('POST', '/push/subscribe', { endpoint: 'http
 beforeAll(async () => {
   proxy = await getPlatformProxy<Env>({ persist: false });
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
-  ctx.env = { DB: proxy.env.DB, AUTH_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(key); return { success: ctx.allow }; } }, NAME_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(`name ${key}`); return { success: true }; } }, SESSION_SECRET: 'secret', ASSETS: null as never, ACCESS_KEY_HASH: hash('key'), ASSISTANT_TOKEN_HASH: hash('robot'), VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)) };
+  ctx.env = { DB: proxy.env.DB, AUTH_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(key); return { success: ctx.allow }; } }, NAME_LIMIT: { limit: async ({ key }: { key: string }) => { ctx.keys.push(`name ${key}`); return { success: true }; } }, USER_LIMIT: { limit: async ({ key }: { key: string }) => ({ success: key !== ctx.busy }) }, SESSION_SECRET: 'secret', ASSETS: null as never, ACCESS_KEY_HASH: hash('key'), ASSISTANT_TOKEN_HASH: hash('robot'), VAPID_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey)) };
   await ctx.env.DB.batch(schema.map((s) => ctx.env.DB.prepare(s)));
 });
 afterAll(() => proxy.dispose());
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); setNow('2026-12-01T18:00');
-  ctx.allow = true;
+  ctx.allow = true; ctx.busy = '';
   await ctx.env.DB.prepare('DELETE FROM user').run();
   ctx.cookie = '';
   ctx.cookie = await signUp('owner_1', 'key');

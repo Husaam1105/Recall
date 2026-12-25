@@ -36,7 +36,7 @@ Open your site with `/?owner` at the end and create your account with the access
 - **Signing up:** anyone who opens the site can create an account. Share the plain address.
 - **Forgotten passwords:** the owner resets them in the same place and sends the new password privately. No email addresses are collected.
 - **Owner locked out:** open `/?owner` and create an account again with the access key. It sets a new username and password and keeps the owner's data.
-- **Security:** passwords are salted and hashed with PBKDF2 (100,000 rounds, the most Workers allows) together with a server secret. Sign-in is limited to about 10 tries a minute from one address. Changing a password signs out every other device. Changing `SESSION_SECRET` invalidates every password, so avoid it.
+- **Security:** passwords are salted and hashed with PBKDF2 (100,000 rounds, the most Workers allows) together with a server secret. Sign-in is limited to about 10 tries a minute from one address. Once signed in, each person can make about 120 requests a minute, and 10 imports. Cloudflare counts these approximately, and separately in each of its locations. Changing a password signs out every other device. Changing `SESSION_SECRET` invalidates every password, so avoid it.
 - **Privacy:** people cannot see each other's data. Whoever runs the Cloudflare account can read the database, and the sign-up page says so.
 
 New people choose a starting point: **Starting fresh** (Arrays & Hashing onwards), **Partway through** (a topic they pick) or **Revising** (old problems only). Nothing is assumed.

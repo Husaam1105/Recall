@@ -36,7 +36,10 @@ async function rate(page: Page, name: string, note = '') {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('radio', { name: NAMES[name]!, exact: true })).toBeHidden();
 }
-const accessible = async (page: Page) => expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([]);
+const accessible = async (page: Page) => {
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // An empty page that is still loading is not worth checking.
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' | ')}`)).toEqual([]);
+};
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/shots/${test.info().project.name}-${name}.png`, fullPage: true });
 

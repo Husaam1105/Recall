@@ -79,6 +79,8 @@ app.post('/login', async (c) => {
 app.post('/logout', (c) => { signOut(c); return c.json({ ok: true }); });
 
 app.use(requireUser);
+// Far above what anyone does by hand, so only scripts and runaway tabs meet it.
+app.use(async (c, next) => (await c.env.USER_LIMIT.limit({ key: me(c) })).success ? next() : c.json({ error: 'Too many requests. Wait a minute, then try again.' }, 429));
 app.post('/account/password', async (c) => {
   const b = await read(c, schema.passwordBody), user = c.get('user');
   if (!(await allowedMe(c, 'password'))) return c.json({ error: SLOW_DOWN }, 429);
@@ -175,6 +177,7 @@ app.get('/export', async (c) => {
   return c.json({ app: 'recall', version: 1, exportedAt: Date.now(), ...s, attempts: attempts.map(({ sessionSeq: _s, position: _p, ...a }) => a) } satisfies schema.Backup);
 });
 app.post('/import', async (c) => {
+  if (!(await allowedMe(c, 'import'))) return c.json({ error: SLOW_DOWN }, 429); // Before reading the file, which can be large.
   const b = await read(c, schema.backup), db = c.env.DB, user = me(c);
   const rows = (table: string, columns: Record<string, string>, data: object[]) =>
     db.prepare(`INSERT INTO ${table} (${Object.keys(columns).join(', ')}) SELECT ${Object.values(columns).map((k) => `value ->> '${k}'`).join(', ')} FROM json_each(?)`).bind(JSON.stringify(data));
